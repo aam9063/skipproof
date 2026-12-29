@@ -224,6 +224,11 @@ func (p *parser) simple(pid int, c call, a pathArg, success core.Op, noFollow bo
 }
 
 func (p *parser) statAt(pid int, c call) {
+	// SAFETY: with no path and no buffer the call can only fail; Rust uses it
+	// to ask whether statx exists, so it looks nothing up.
+	if c.errno == "EFAULT" && c.arg(1) == "NULL" {
+		return
+	}
 	// An empty name refers to the descriptor itself, which may not be a file.
 	if c.arg(1) == `""` && !strings.HasPrefix(c.arg(0), "AT_FDCWD") && !strings.HasPrefix(descriptor(c.arg(0)), "/") {
 		return
