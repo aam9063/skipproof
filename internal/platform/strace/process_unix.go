@@ -5,19 +5,25 @@ package strace
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
 )
 
 var forwarded = []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM}
 
 // isolate puts the command in its own process group, so that a signal sent to
-// skipproof can be passed on once. Interactive runs keep the terminal's group,
-// which already delivers signals to every process.
-func isolate(cmd *exec.Cmd) {
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+// skipproof can be passed on once.
+//
+// Interactive runs keep the terminal's group instead. The terminal delivers its
+// signals to the whole group, so skipproof only has to survive them; SIGTERM,
+// which a terminal never sends, keeps its default effect.
+func isolate(cmd *exec.Cmd, signals chan<- os.Signal) {
+	if isTerminal(os.Stdin) {
+		signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT)
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	signal.Notify(signals, forwarded...)
 }
 
 func forward(cmd *exec.Cmd, s os.Signal) {

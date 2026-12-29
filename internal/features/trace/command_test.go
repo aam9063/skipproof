@@ -15,15 +15,16 @@ import (
 )
 
 type fakeMachine struct {
-	events   []core.Event
-	exit     int
-	traceErr error
-	rootErr  error
-	writes   []string // every version of the document, in order
-	writeErr error
-	raw      string
-	ran      []string
-	config   string
+	events    []core.Event
+	exit      int
+	traceErr  error
+	rootErr   error
+	writes    []string // every version of the document, in order
+	writeErr  error
+	failAfter int // writes that succeed before the store starts failing; 0 never
+	raw       string
+	ran       []string
+	config    string
 }
 
 func (f *fakeMachine) Root(context.Context) (string, error) { return "/w", f.rootErr }
@@ -46,6 +47,9 @@ func (f *fakeMachine) Trace(_ context.Context, command []string, raw string) ([]
 
 func (f *fakeMachine) Write(_ string, data []byte) error {
 	f.writes = append(f.writes, string(data))
+	if f.failAfter > 0 && len(f.writes) > f.failAfter {
+		return errors.New("disk full")
+	}
 	return f.writeErr
 }
 
@@ -150,5 +154,22 @@ func TestRunBrokenConfiguration(t *testing.T) {
 	f := &fakeMachine{config: "{"}
 	if code, _ := run(f, "--job", "a", "--", "true"); code != ExitInternal || f.ran != nil {
 		t.Errorf("exit = %d, ran %v", code, f.ran)
+	}
+}
+
+func TestRunSummaryAndFailedSave(t *testing.T) {
+	f := &fakeMachine{exit: 4}
+	code, errOut := run(f, "--job", "a", "--json", "--", "true")
+	var summary struct {
+		SchemaVersion int `json:"schema_version"`
+		ExitCode      int `json:"exit_code"`
+	}
+	if err := json.Unmarshal([]byte(errOut), &summary); err != nil || code != 4 || summary.SchemaVersion != 1 || summary.ExitCode != 4 {
+		t.Errorf("exit %d, summary %q, %v", code, errOut, err)
+	}
+	// The command ran, so a failing final save keeps its exit code.
+	broken := &fakeMachine{exit: 4, failAfter: 1}
+	if code, _ := run(broken, "--job", "a", "--", "true"); code != 4 {
+		t.Errorf("exit = %d, want 4", code)
 	}
 }

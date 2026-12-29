@@ -12,6 +12,7 @@ import (
 type Entry struct {
 	Mode string
 	Hash string
+	Size string // bytes of a file or link, as git reports it
 }
 
 // Tree maps the tracked paths of a commit to their entries. Directories are
@@ -30,6 +31,7 @@ const (
 	ReasonDifferent = "changed"
 	ReasonUntracked = "untracked-input"
 	ReasonUnknown   = "unknown-kind"
+	ReasonNotAbsent = "tracked-but-seen-absent"
 )
 
 const directory = "dir"
@@ -76,6 +78,8 @@ func Diff(observations []Observation, base, head Tree) []Change {
 		switch was, is := b.state(o), h.state(o); {
 		case o.Kind != KindContent && o.Kind != KindExists && o.Kind != KindListing && o.Kind != KindAbsent:
 			reason = ReasonUnknown
+		case was == "" && o.Kind == KindAbsent:
+			reason = ReasonNotAbsent
 		case was == "":
 			reason = ReasonUntracked
 		case was != is:
@@ -103,17 +107,33 @@ func (ix index) state(o Observation) string {
 	switch {
 	case o.Kind == KindAbsent:
 		if mode == "" {
-			return "absent"
+			return "absent" + ix.reroutes(o.Path)
 		}
 	case mode == "":
-	case o.Kind == KindExists, o.Kind == KindContent && mode == directory:
+	case mode == directory && (o.Kind == KindExists || o.Kind == KindContent):
 		return mode
+	case o.Kind == KindExists:
+		// A stat shows the size, so a test on it can change the outcome.
+		return mode + " size:" + ix.tree[o.Path].Size
 	case o.Kind == KindContent:
 		return mode + ":" + ix.tree[o.Path].Hash
 	case o.Kind == KindListing:
-		return listing(mode, ix.children[o.Path])
+		// The hash is that of a submodule, which has no children here.
+		return listing(mode+" "+ix.tree[o.Path].Hash, ix.children[o.Path])
 	}
 	return ""
+}
+
+// reroutes describes the links and submodules above p. A new or changed one can
+// make looking p up find something.
+func (ix index) reroutes(p string) string {
+	var s strings.Builder
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if e, ok := ix.tree[d]; ok {
+			s.WriteString(" " + d + " " + e.Mode + " " + e.Hash)
+		}
+	}
+	return s.String()
 }
 
 func listing(mode string, children map[string]string) string {

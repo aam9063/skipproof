@@ -18,7 +18,7 @@ var processOnly = map[string]bool{
 	"???": true,
 }
 
-// dirfd is the sentinel for calls whose path is relative to the working directory.
+// cwdRelative is the sentinel for calls whose path is relative to the working directory.
 const cwdRelative = -1
 
 // pathArg locates a path: the argument holding the directory descriptor, or
@@ -168,7 +168,7 @@ func (p *parser) call(pid int, c call) {
 	case "linkat":
 		p.pair(pid, c, at, pathArg{2, 3}, core.OpCreate)
 	case "connect", "bind", "getsockname", "sendto", "sendmsg", "sendmmsg":
-		p.socket(c)
+		p.socket(pid, c)
 	case "io_uring_setup":
 		if !c.failed() {
 			p.issue(core.IssueIOUring, "")
@@ -283,7 +283,7 @@ func (p *parser) pair(pid int, c call, from, to pathArg, op core.Op) {
 	}
 }
 
-func (p *parser) socket(c call) {
+func (p *parser) socket(pid int, c call) {
 	op := map[string]core.Op{"bind": core.OpBind, "getsockname": core.OpSockName}[c.name]
 	if op == 0 {
 		op = core.OpConnect
@@ -301,6 +301,15 @@ func (p *parser) socket(c call) {
 		}
 		all = all[start+len("{sa_family="):]
 		address, known := socketAddress(all)
+		// A relative socket name means a different socket in another directory.
+		if name, ok := strings.CutPrefix(address, "unix:"); ok && !strings.HasPrefix(name, "/") && !strings.HasPrefix(name, "@") {
+			wd := p.procs[pid]
+			if wd == nil {
+				p.issue(core.IssueUnhandled, c.name+" "+address)
+				continue
+			}
+			address = "unix:" + strings.TrimSuffix(wd.path, "/") + "/" + name
+		}
 		switch {
 		case !known:
 			p.issue(core.IssueUnhandled, c.name+" "+all[:strings.IndexAny(all+",", ",}")])

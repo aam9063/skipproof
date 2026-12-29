@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"os"
@@ -12,7 +13,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/aam9063/skipproof/internal/core"
 	"github.com/aam9063/skipproof/internal/platform"
@@ -267,5 +270,39 @@ func TestNetwork(t *testing.T) {
 				t.Errorf("exit %d, issues %v, want %v", code, document.Issues, want)
 			}
 		})
+	}
+}
+
+// A supervisor signals only skipproof, with the null device as standard input.
+func TestSignalSentToSkipproof(t *testing.T) {
+	dir := repository(t, "cases")
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(binary(t), "trace", "--job", "job", "--out", t.TempDir(), "--",
+		"sh", "-c", "touch "+ready+"; exec sleep 20")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	start := time.Now()
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	err := cmd.Wait()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 143 || time.Since(start) > 10*time.Second {
+		t.Errorf("after %v: %v, want exit 143 at once", time.Since(start), err)
+	}
+}
+
+func TestCommandThatCannotRun(t *testing.T) {
+	dir := repository(t, "cases")
+	if _, code := run(t, dir, "trace", "--job", "job", "--out", t.TempDir(), "--", "no-such-command"); code != 3 {
+		t.Errorf("exit = %d, want 3", code)
 	}
 }

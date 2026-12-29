@@ -7,9 +7,7 @@ import (
 	"os/exec"
 )
 
-var forwarded = []os.Signal{os.Interrupt}
-
-func isolate(*exec.Cmd) {}
+func isolate(*exec.Cmd, chan<- os.Signal) {}
 
 func forward(*exec.Cmd, os.Signal) {}
 
