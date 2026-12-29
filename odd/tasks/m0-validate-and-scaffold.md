@@ -18,7 +18,7 @@ Size: large. Branch: `chore/m0-validate-and-scaffold` from `dev`.
 - [x] T1 (S1, S2, S3): prior art research. Route: direct, web research.
 - [x] T2 (S4, S8): Go skeleton, `doctor`, docs. Route: direct, test first.
 - [x] T3 (S5, S6): Makefile, lint rules, arch check. Route: direct.
-- [ ] T4 (S7): CI workflow. Route: direct. Verification needs push access.
+- [x] T4 (S7): CI workflow. Route: direct. Verification needs push access.
 
 ## Log
 
@@ -36,3 +36,13 @@ Size: large. Branch: `chore/m0-validate-and-scaffold` from `dev`.
 - **L12** 2026-12-29. Open question for M1: its exit criterion ("changing any recorded input flips the decision to run") needs the M2 decision function. Plan: build the minimal pure comparison in `internal/core` during M1.
 - **L13** 2026-12-29. RDD: `review assess --base-ref dev` returned `high` risk, `review_due: true`. `review start` (lineage `review-29eb34d6d0d1d0cb`) returned `consent_required`. Waiting for Albert's answer. Push retried, still 403.
 - **L14** 2026-12-29. Access fixed. `main`, `dev` and the M0 branch pushed; PR #1 to `dev` opened. This supersedes L3. Branch protection on `main` is still to be set by hand (the session proxy refuses that API).
+- **L15** 2026-12-29. PR #1 CI green on `32ea821` ([run 52590620274](https://github.com/aam9063/skipproof/actions/runs/52590620274)). This closes S7.
+- **L16** 2026-12-29. RDD: Albert chose "Review this change". Lineage `review-6b6ed9d9dcdc1303`, four lenses (risk, resilience, readability, reliability) completed, state `approved`, acknowledged. Reviewed boundary: `32ea821`.
+- **L17** 2026-12-29. The text of any non-blocking findings was not kept: the acknowledgement removes the stored results and the capture output had been filtered. From now on, save the full output of every `capture-result` before acknowledging.
+
+## Outcome
+
+S1 to S8 hold. T1 to T4 done. Pending: branch protection on `main` (manual). Next: M1, after the safety rule questions in L12 and below.
+
+- Rule 5, untracked files: read literally, every job is non-reusable because runner toolchains are not in git. Proposal: apply it inside the workspace and cover the rest with the runner image in the record key.
+- Rule 5, network: a service on `localhost` goes undetected. Proposal: connecting to a local port the job did not open makes it non-reusable.
