@@ -13,8 +13,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # skipproof runs on its own repository in shadow mode: it predicts, never skips.
+  skipproof:
+    name: skipproof
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    outputs:
+      skip: ${{ steps.decide.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./ # zizmor: ignore[self-repository]
+        id: decide
+        with:
+          command: decide
+
   check:
     name: check
+    needs: skipproof
+    if: ${{ !cancelled() && !contains(needs.skipproof.outputs.skip, '"check"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOFLAGS: -buildvcs=false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./ # zizmor: ignore[self-repository]
+        with:
+          command: setup
+      - run: make tools
+      - run: go mod download
+      - run: skipproof trace --job check -- make check
+      - uses: ./ # zizmor: ignore[self-repository]
+        with:
+          command: record
+          job: check
+
+  # Not gated: strace cannot run under strace, and the workflow audits use the network.
+  e2e:
+    name: e2e
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,9 +75,25 @@ jobs:
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y strace
       - run: make tools
-      - run: make check
       - run: make e2e
       - run: pipx install "zizmor==$(sed -n 's/^ZIZMOR_VERSION := //p' Makefile)"
       - run: make lint-workflows ZIZMOR_FLAGS=
         env:
           GH_TOKEN: ${{ github.token }}
+
+  publish:
+    name: publish records
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./ # zizmor: ignore[self-repository]
+        with:
+          command: save
