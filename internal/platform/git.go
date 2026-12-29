@@ -39,3 +39,34 @@ func (System) Tree(ctx context.Context, dir, revision string) (core.Tree, error)
 	}
 	return tree, nil
 }
+
+// Resolve returns the commit hash of a revision.
+func (System) Resolve(ctx context.Context, revision string) (string, error) {
+	//nolint:gosec // Arguments are passed as a list and the revision cannot be an option.
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--end-of-options", revision+"^{commit}").Output()
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse %q: %w", revision, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// Blob returns the content of a blob of the repository in dir.
+func (System) Blob(ctx context.Context, dir, hash string) ([]byte, error) {
+	//nolint:gosec // Arguments are passed as a list and the hash comes from git.
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "cat-file", "blob", hash).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file %q: %w", hash, err)
+	}
+	return out, nil
+}
+
+// Modified lists the tracked files of the repository in dir that differ from
+// HEAD in the index or the work tree.
+func (System) Modified(ctx context.Context, dir string) ([]string, error) {
+	//nolint:gosec // Arguments are passed as a list.
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--name-only", "--no-renames", "-z", "HEAD").Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff: %w", err)
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
+}

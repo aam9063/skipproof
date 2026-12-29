@@ -8,8 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -22,9 +22,10 @@ const (
 	ExitInternal = 3
 )
 
-// Repo locates the work tree.
+// Repo locates the work tree and its commit.
 type Repo interface {
 	Root(ctx context.Context) (string, error)
+	Resolve(ctx context.Context, revision string) (string, error)
 }
 
 // Tracer runs a command under observation. An empty rawPath discards the raw
@@ -33,9 +34,10 @@ type Tracer interface {
 	Trace(ctx context.Context, command []string, rawPath string) ([]core.Event, int, error)
 }
 
-// Store saves a document, creating its directory.
+// Store reads files and saves documents, creating their directory.
 type Store interface {
 	Write(path string, data []byte) error
+	ReadFile(path string) ([]byte, error)
 }
 
 // Deps are the parts of the machine the command uses.
@@ -46,22 +48,13 @@ type Deps struct {
 	Store  Store
 	Now    time.Time
 	OutDir string // default for --out; empty means .skipproof in the work tree
+	Env    func(string) (string, bool)
 }
-
-// Document is what one traced command observed.
-type Document struct {
-	SchemaVersion int                `json:"schema_version"`
-	Job           string             `json:"job"`
-	ExitCode      int                `json:"exit_code"`
-	Observations  []core.Observation `json:"observations"`
-	Issues        []core.Issue       `json:"issues"`
-}
-
-var jobID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 type options struct {
 	job, out      string
 	json, keepRaw bool
+	setup         bool
 	command       []string
 }
 
@@ -73,13 +66,14 @@ func parseOptions(args []string, outDir string, stderr io.Writer) (options, erro
 	flags.StringVar(&o.out, "out", outDir, "directory for observation documents")
 	flags.BoolVar(&o.json, "json", false, "print the summary as JSON")
 	flags.BoolVar(&o.keepRaw, "keep-raw", false, "keep the raw strace log next to the document")
+	flags.BoolVar(&o.setup, "setup", false, "this step installs dependencies and may use the network")
 	if err := flags.Parse(args); err != nil {
 		return o, err
 	}
 	o.command = flags.Args()
 	switch {
-	case !jobID.MatchString(o.job):
-		return o, fmt.Errorf("--job must match %s", jobID)
+	case !core.ValidJobName(o.job):
+		return o, errors.New("--job must be letters, digits, '.', '_' or '-'")
 	case len(o.command) == 0:
 		return o, errors.New("no command: use skipproof trace --job <id> -- <command>")
 	}
@@ -105,6 +99,16 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 		report("trace: find the work tree: %v", err)
 		return ExitInternal
 	}
+	commit, err := deps.Repo.Resolve(ctx, "HEAD")
+	if err != nil {
+		report("trace: find the commit: %v", err)
+		return ExitInternal
+	}
+	env, err := declaredEnv(deps, root, o.job)
+	if err != nil {
+		report("trace: %v", err)
+		return ExitInternal
+	}
 	if o.out == "" {
 		o.out = filepath.Join(root, ".skipproof", "observations")
 	}
@@ -116,8 +120,9 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 
 	// SAFETY: the document says incomplete until a full result replaces it, so
 	// a step that dies half way can never look like a step with fewer inputs.
-	doc := Document{
+	doc := core.Document{
 		SchemaVersion: core.SchemaVersion, Job: o.job, ExitCode: ExitInternal,
+		Commit: commit, Setup: o.setup, Env: env, Produced: []string{},
 		Observations: []core.Observation{},
 		Issues:       []core.Issue{{Code: core.IssueIncomplete, Detail: "the trace did not finish"}},
 	}
@@ -134,7 +139,11 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 	result := core.Reduce(events, root, deps.Files)
 	doc.ExitCode = exit
 	doc.Observations = append(doc.Observations, result.Observations...)
+	doc.Produced = append(doc.Produced, result.Produced...)
 	doc.Issues = append([]core.Issue{}, result.Issues...)
+	if o.setup {
+		doc.Issues = core.SetupIssues(doc.Issues)
+	}
 
 	// From here on the command has run, so its exit code is what matters.
 	if err := save(deps.Store, path, doc); err != nil {
@@ -147,7 +156,24 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 	return exit
 }
 
-func save(store Store, path string, doc Document) error {
+// declaredEnv hashes the variables the configuration declares for the job, as
+// this step sees them.
+func declaredEnv(deps Deps, root, job string) ([]core.EnvHash, error) {
+	data, err := deps.Store.ReadFile(filepath.Join(root, core.ConfigPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return []core.EnvHash{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", core.ConfigPath, err)
+	}
+	config, err := core.ParseConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	return core.HashEnv(config.Jobs[job].Env, deps.Env), nil
+}
+
+func save(store Store, path string, doc core.Document) error {
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode document: %w", err)
@@ -158,7 +184,7 @@ func save(store Store, path string, doc Document) error {
 	return nil
 }
 
-func summarize(w io.Writer, doc Document, path string, asJSON bool) error {
+func summarize(w io.Writer, doc core.Document, path string, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(w).Encode(struct {
 			SchemaVersion int          `json:"schema_version"`

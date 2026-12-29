@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/aam9063/skipproof/internal/core"
-	"github.com/aam9063/skipproof/internal/features/trace"
 	"github.com/aam9063/skipproof/internal/platform"
 )
 
@@ -37,13 +36,13 @@ func repository(t *testing.T, fixture string) string {
 	if out, err := exec.Command("cp", "-R", source+"/.", dir).CombinedOutput(); err != nil {
 		t.Fatalf("copy fixture: %v\n%s", err, out)
 	}
-	git(t, dir, "init", "-q")
+	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "fixture")
 	return dir
 }
 
-func traced(t *testing.T, dir string, command ...string) (trace.Document, int) {
+func traced(t *testing.T, dir string, command ...string) (core.Document, int) {
 	t.Helper()
 	out := t.TempDir()
 	args := append([]string{"trace", "--job", "job", "--out", out, "--"}, command...)
@@ -56,7 +55,7 @@ func traced(t *testing.T, dir string, command ...string) (trace.Document, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var document trace.Document
+	var document core.Document
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}

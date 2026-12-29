@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,11 +23,21 @@ type fakeMachine struct {
 	writeErr error
 	raw      string
 	ran      []string
+	config   string
 }
 
 func (f *fakeMachine) Root(context.Context) (string, error) { return "/w", f.rootErr }
-func (f *fakeMachine) Readlink(string) (string, bool)       { return "", false }
-func (f *fakeMachine) IsFile(string) bool                   { return false }
+func (f *fakeMachine) Resolve(context.Context, string) (string, error) {
+	return "c0ffee", nil
+}
+func (f *fakeMachine) ReadFile(string) ([]byte, error) {
+	if f.config == "" {
+		return nil, fs.ErrNotExist
+	}
+	return []byte(f.config), nil
+}
+func (f *fakeMachine) Readlink(string) (string, bool) { return "", false }
+func (f *fakeMachine) IsFile(string) bool             { return false }
 
 func (f *fakeMachine) Trace(_ context.Context, command []string, raw string) ([]core.Event, int, error) {
 	f.ran, f.raw = command, raw
@@ -39,13 +51,16 @@ func (f *fakeMachine) Write(_ string, data []byte) error {
 
 func run(f *fakeMachine, args ...string) (int, string) {
 	var out, errOut bytes.Buffer
-	code := Run(context.Background(), args, Deps{Repo: f, Files: f, Tracer: f, Store: f, Now: time.Unix(1, 0)}, &out, &errOut)
+	code := Run(context.Background(), args, Deps{
+		Repo: f, Files: f, Tracer: f, Store: f, Now: time.Unix(1, 0),
+		Env: func(string) (string, bool) { return "secret-value", true },
+	}, &out, &errOut)
 	return code, errOut.String()
 }
 
-func document(t *testing.T, raw string) Document {
+func document(t *testing.T, raw string) core.Document {
 	t.Helper()
-	var d Document
+	var d core.Document
 	if err := json.Unmarshal([]byte(raw), &d); err != nil {
 		t.Fatalf("invalid document: %v\n%s", err, raw)
 	}
@@ -111,5 +126,29 @@ func TestRunKeepRaw(t *testing.T) {
 	}
 	if f.raw != "/o/a/1000000000.strace" {
 		t.Errorf("raw = %q", f.raw)
+	}
+}
+
+func TestRunSetupAndDeclaredEnvironment(t *testing.T) {
+	f := &fakeMachine{
+		config: `{"schema_version":1,"jobs":{"a":{"env":["TOKEN"]}}}`,
+		events: []core.Event{{Op: core.OpConnect, Address: "192.0.2.1:443"}},
+	}
+	if code, errOut := run(f, "--job", "a", "--setup", "--", "true"); code != 0 {
+		t.Fatal(errOut)
+	}
+	d := document(t, f.writes[1])
+	if !d.Setup || len(d.Issues) != 0 || d.Commit != "c0ffee" {
+		t.Errorf("document = %+v", d)
+	}
+	if len(d.Env) != 1 || d.Env[0].Name != "TOKEN" || strings.Contains(f.writes[1], "secret-value") {
+		t.Errorf("env = %+v", d.Env)
+	}
+}
+
+func TestRunBrokenConfiguration(t *testing.T) {
+	f := &fakeMachine{config: "{"}
+	if code, _ := run(f, "--job", "a", "--", "true"); code != ExitInternal || f.ran != nil {
+		t.Errorf("exit = %d, ran %v", code, f.ran)
 	}
 }

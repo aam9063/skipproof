@@ -19,6 +19,7 @@ type FileSystem interface {
 // Trace is the reduced result of a traced command.
 type Trace struct {
 	Observations []Observation
+	Produced     []string // paths the run created, renamed or removed
 	Issues       []Issue
 }
 
@@ -124,15 +125,17 @@ func (r *reducer) observe(p string, kind Kind) {
 	if r.isOwned(p) {
 		return
 	}
-	rel := "."
-	if p != r.root {
-		var inside bool
-		rel, inside = strings.CutPrefix(p, strings.TrimSuffix(r.root, "/")+"/")
-		if !inside {
-			return
-		}
+	if rel, inside := r.relative(p); inside {
+		r.seen[Observation{Path: rel, Kind: kind}] = true
 	}
-	r.seen[Observation{Path: rel, Kind: kind}] = true
+}
+
+// relative returns p relative to the work tree, when it is inside it.
+func (r *reducer) relative(p string) (string, bool) {
+	if p == r.root {
+		return ".", true
+	}
+	return strings.CutPrefix(p, strings.TrimSuffix(r.root, "/")+"/")
 }
 
 // resolve follows symbolic links the way the kernel does, recording each link
@@ -213,6 +216,12 @@ func (r *reducer) connect(e Event) {
 
 func (r *reducer) result() Trace {
 	var t Trace
+	for p := range r.owned {
+		if rel, inside := r.relative(p); inside {
+			t.Produced = append(t.Produced, rel)
+		}
+	}
+	slices.Sort(t.Produced)
 	for o := range r.seen {
 		t.Observations = append(t.Observations, o)
 	}

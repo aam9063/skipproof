@@ -1,7 +1,10 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -24,10 +27,7 @@ type Change struct {
 
 // Change reasons. They are stable.
 const (
-	ReasonContent   = "content-changed"
-	ReasonType      = "type-changed"
-	ReasonListing   = "listing-changed"
-	ReasonCreated   = "path-created"
+	ReasonDifferent = "changed"
 	ReasonUntracked = "untracked-input"
 	ReasonUnknown   = "unknown-kind"
 )
@@ -64,57 +64,64 @@ func (ix index) mode(p string) string {
 }
 
 // Diff returns the observations that may differ between base, where they were
-// recorded, and head. An empty result means every input is proven unchanged.
+// made, and head. An empty result means every input is proven unchanged.
 func Diff(observations []Observation, base, head Tree) []Change {
 	b, h := newIndex(base), newIndex(head)
 	var changes []Change
 	for _, o := range observations {
-		if reason := compare(o, b, h); reason != "" {
+		if isGitMetadata(o) {
+			continue
+		}
+		var reason string
+		switch was, is := b.state(o), h.state(o); {
+		case o.Kind != KindContent && o.Kind != KindExists && o.Kind != KindListing && o.Kind != KindAbsent:
+			reason = ReasonUnknown
+		case was == "":
+			reason = ReasonUntracked
+		case was != is:
+			reason = ReasonDifferent
+		}
+		if reason != "" {
 			changes = append(changes, Change{Path: o.Path, Kind: o.Kind, Reason: reason})
 		}
 	}
 	return changes
 }
 
-func compare(o Observation, base, head index) string {
-	inGitDir := o.Path == ".git" || strings.HasPrefix(o.Path, ".git/")
-	if inGitDir && (o.Kind == KindExists || o.Kind == KindAbsent) {
-		return "" // the git directory is part of any checkout
-	}
-	was, is := base.mode(o.Path), head.mode(o.Path)
-	switch o.Kind {
-	case KindAbsent:
-		switch {
-		case was != "":
-			return ReasonUntracked
-		case is != "":
-			return ReasonCreated
+// isGitMetadata reports a lookup of the git directory, which is part of any
+// checkout and tracked by no commit.
+func isGitMetadata(o Observation) bool {
+	inside := o.Path == ".git" || strings.HasPrefix(o.Path, ".git/")
+	return inside && (o.Kind == KindExists || o.Kind == KindAbsent)
+}
+
+// state summarises everything an observation depends on. It is empty when the
+// commit cannot prove it: a path it does not track, or one it tracks although
+// it was seen absent.
+func (ix index) state(o Observation) string {
+	mode := ix.mode(o.Path)
+	switch {
+	case o.Kind == KindAbsent:
+		if mode == "" {
+			return "absent"
 		}
-	case KindExists, KindContent, KindListing:
-		switch {
-		case was == "":
-			return ReasonUntracked
-		case was != is:
-			return ReasonType
-		case o.Kind == KindContent && was != directory && base.tree[o.Path].Hash != head.tree[o.Path].Hash:
-			return ReasonContent
-		case o.Kind == KindListing && !sameChildren(base.children[o.Path], head.children[o.Path]):
-			return ReasonListing
-		}
-	default:
-		return ReasonUnknown
+	case mode == "":
+	case o.Kind == KindExists, o.Kind == KindContent && mode == directory:
+		return mode
+	case o.Kind == KindContent:
+		return mode + ":" + ix.tree[o.Path].Hash
+	case o.Kind == KindListing:
+		return listing(mode, ix.children[o.Path])
 	}
 	return ""
 }
 
-func sameChildren(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
+func listing(mode string, children map[string]string) string {
+	names := make([]string, 0, len(children))
+	for name, m := range children {
+		names = append(names, m+" "+name)
 	}
-	for name, mode := range a {
-		if b[name] != mode {
-			return false
-		}
-	}
-	return true
+	slices.Sort(names)
+	sum := sha256.Sum256([]byte(strings.Join(names, "\x00")))
+	return mode + " list:" + hex.EncodeToString(sum[:])
 }

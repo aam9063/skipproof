@@ -40,3 +40,6 @@ linters:
         text: "core takes time"
       - path: '^e2e/'
         linters: [gosec]
+      - path: '_test\.go$'
+        linters: [gosec]
+        text: G404
