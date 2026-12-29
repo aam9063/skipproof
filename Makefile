@@ -44,7 +44,7 @@ fixtures:
 		git -c user.name=fixture -c user.email=fixture@invalid commit -qm fixture ) || exit 1; \
 	done && echo "$$dir"
 
-# Every safety rule, on the pure rules and on the built binary.
+# Every safety rule, on the rules, the parser, the commands and the built binary.
 test-soundness: build
-	go test -count=1 -run 'Rule|Property|Invalid|ZeroDecision|Matching' ./internal/core
-	go test -count=1 -tags e2e -run 'Soundness|Fixtures|MandatoryCases|Network' ./e2e
+	go test -count=1 ./internal/...
+	go test -count=1 -tags e2e ./e2e

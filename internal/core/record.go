@@ -80,9 +80,13 @@ func BuildRecord(req RecordRequest) (Record, error) {
 	}
 	issues := map[Issue]bool{}
 	observed := map[Observation]bool{}
-	var produced []string
+	produced := pathSet{}
 	if len(req.Documents) < req.Config.TracedSteps {
 		issues[Issue{Code: IssueMissingStep, Detail: fmt.Sprintf("%d of %d", len(req.Documents), req.Config.TracedSteps)}] = true
+	}
+	modified := map[string]bool{}
+	for _, p := range req.Modified {
+		modified[p] = true
 	}
 	for _, d := range req.Documents {
 		if d.SchemaVersion != SchemaVersion || d.Job != req.Job {
@@ -101,9 +105,16 @@ func BuildRecord(req RecordRequest) (Record, error) {
 		if !slices.Equal(d.Env, req.Env) {
 			issues[Issue{Code: IssueEnvDiffers}] = true
 		}
-		produced = append(produced, d.Produced...)
 		for _, o := range d.Observations {
 			observed[o] = true
+			// SAFETY: a file that differs from the commit was not the committed
+			// one, unless an earlier traced step made it from recorded inputs.
+			if (o.Kind == KindContent || o.Kind == KindExists) && modified[o.Path] && !produced.covers(o.Path) {
+				issues[Issue{Code: IssueModifiedInput, Detail: o.Path}] = true
+			}
+		}
+		for _, p := range d.Produced {
+			produced[p] = true
 		}
 	}
 	index := newIndex(req.Tree)
@@ -118,26 +129,21 @@ func BuildRecord(req RecordRequest) (Record, error) {
 			continue
 		}
 		tracked := index.mode(o.Path) != ""
-		// SAFETY: a file that was changed after checkout was not the committed
-		// one, unless a traced step changed it from recorded inputs.
-		if o.Kind == KindContent && slices.Contains(req.Modified, o.Path) && !within(o.Path, produced) {
-			issues[Issue{Code: IssueModifiedInput, Detail: o.Path}] = true
-		}
-		if !tracked && o.Kind != KindAbsent && within(o.Path, produced) {
+		if !tracked && o.Kind != KindAbsent && produced.covers(o.Path) {
 			continue // a traced step created it from inputs that are recorded
 		}
 		if d, ok := declared(o.Path, req.Config.Dependencies); ok && !tracked {
-			observed := Input{Path: d.Lockfile, Kind: KindContent, State: index.state(Observation{Path: d.Lockfile, Kind: KindContent})}
-			if observed.State == "" {
+			lockfile := Input{Path: d.Lockfile, Kind: KindContent, State: index.state(Observation{Path: d.Lockfile, Kind: KindContent})}
+			if lockfile.State == "" {
 				issues[Issue{Code: IssueUntrackedInput, Detail: d.Lockfile}] = true
-			} else if !slices.Contains(record.Inputs, observed) {
-				record.Inputs = append(record.Inputs, observed)
+			} else if !slices.Contains(record.Inputs, lockfile) {
+				record.Inputs = append(record.Inputs, lockfile)
 			}
 			continue
 		}
 		state := index.state(o)
 		if state == "" {
-			if o.Kind == KindAbsent && within(o.Path, produced) {
+			if o.Kind == KindAbsent && produced.covers(o.Path) {
 				continue
 			}
 			issues[Issue{Code: IssueUntrackedInput, Detail: o.Path}] = true
@@ -159,6 +165,18 @@ func BuildRecord(req RecordRequest) (Record, error) {
 	}
 	slices.SortFunc(record.Issues, func(a, b Issue) int { return strings.Compare(a.Code+a.Detail, b.Code+b.Detail) })
 	return record, nil
+}
+
+// pathSet holds paths together with everything below them.
+type pathSet map[string]bool
+
+func (s pathSet) covers(p string) bool {
+	for ; p != "." && p != "/"; p = path.Dir(p) {
+		if s[p] {
+			return true
+		}
+	}
+	return s["."]
 }
 
 func within(p string, directories []string) bool {

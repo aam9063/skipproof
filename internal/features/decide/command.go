@@ -104,8 +104,16 @@ func decide(ctx context.Context, o options, deps Deps) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	if o.base != "" {
+		if o.base, err = w.Resolve(ctx, o.base); err != nil {
+			return Report{}, fmt.Errorf("resolve --base: %w", err)
+		}
+	}
 	if o.records == "" {
 		o.records = filepath.Join(committed.Root, ".skipproof", "records")
+	}
+	if o.records, err = filepath.Abs(o.records); err != nil {
+		return Report{}, err
 	}
 	machine := core.Machine{Platform: w.Platform(), Origin: w.Origin(ctx), Env: deps.Env, Now: deps.Now}
 	report := Report{
@@ -145,7 +153,11 @@ func write(w io.Writer, r Report, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(w).Encode(r)
 	}
-	if _, err := fmt.Fprintf(w, "mode %s, head %.12s\n", r.Mode, r.Head); err != nil {
+	base := ""
+	if r.Base != "" {
+		base = fmt.Sprintf(", base %.12s", r.Base)
+	}
+	if _, err := fmt.Fprintf(w, "mode %s, head %.12s%s\n", r.Mode, r.Head, base); err != nil {
 		return err
 	}
 	for _, j := range r.Jobs {

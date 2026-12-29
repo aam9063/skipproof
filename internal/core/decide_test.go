@@ -294,7 +294,8 @@ func TestConfigRejects(t *testing.T) {
 	for _, bad := range []string{
 		``, `{}`, `{"schema_version":2}`, `{"schema_version":1,"mode":"on"}`,
 		`{"schema_version":1,"sample_percent":101}`, `{"schema_version":1,"record_ttl_days":-1}`,
-		`{"schema_version":1,"jobz":{}}`, `{"schema_version":1,"jobs":{"../x":{}}}`,
+		`{"schema_version":1,"jobz":{}}`, `{"schema_version":1} {}`,
+		`{"schema_version":1,"jobs":{"a":{"traced_steps":-1}}}`, `{"schema_version":1,"jobs":{"../x":{}}}`,
 	} {
 		if _, err := ParseConfig([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
@@ -386,5 +387,48 @@ func TestPropertyChangedInputNeverSkips(t *testing.T) {
 	}
 	if checked < 500 {
 		t.Fatalf("only %d cases checked", checked)
+	}
+}
+
+// A record the pull request commits itself proves nothing.
+func TestRule3CommittedRecordsAreRejected(t *testing.T) {
+	for name, tree := range map[string]Tree{
+		"the record":        {".skipproof/records/unit.json": blob("x")},
+		"a link above it":   {".skipproof": {Mode: "120000", Hash: "x"}},
+		"a submodule above": {".skipproof/records": {Mode: "160000", Hash: "x"}},
+	} {
+		if !committedRecord(tree, "/w", "/w/.skipproof/records/unit.json") {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, path := range []string{"/w/.skipproof/records/unit.json", "/tmp/records/unit.json"} {
+		if committedRecord(Tree{"src/a.js": blob("1")}, "/w", path) {
+			t.Errorf("%s: rejected", path)
+		}
+	}
+	if !committedRecord(Tree{"records/unit.json": blob("x")}, "/w", "records/unit.json") {
+		t.Error("a relative record path was not checked")
+	}
+}
+
+func TestRule3ModifiedBeforeAnyTracedStepProducedIt(t *testing.T) {
+	later := document(Observation{"package-lock.json", KindContent})
+	later.Produced = []string{"src/a.js"}
+	req := request(document(read), later)
+	req.Modified = []string{"src/a.js"}
+	if r := build(t, req); len(r.Issues) == 0 {
+		t.Error("a file read before the step that rewrote it was trusted")
+	}
+	stat := request(document(Observation{"src/a.js", KindExists}))
+	stat.Modified = []string{"src/a.js"}
+	if r := build(t, stat); len(r.Issues) == 0 {
+		t.Error("a stat of a modified file was trusted")
+	}
+	first := document(Observation{"package-lock.json", KindContent})
+	first.Produced = []string{"src/a.js"}
+	ok := request(first, document(read))
+	ok.Modified = []string{"src/a.js"}
+	if r := build(t, ok); len(r.Issues) != 0 {
+		t.Errorf("issues = %v", r.Issues)
 	}
 }

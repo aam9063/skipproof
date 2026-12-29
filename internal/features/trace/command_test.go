@@ -150,10 +150,16 @@ func TestRunSetupAndDeclaredEnvironment(t *testing.T) {
 	}
 }
 
+// A configuration mistake must not stop the tests from running.
 func TestRunBrokenConfiguration(t *testing.T) {
-	f := &fakeMachine{config: "{"}
-	if code, _ := run(f, "--job", "a", "--", "true"); code != ExitInternal || f.ran != nil {
-		t.Errorf("exit = %d, ran %v", code, f.ran)
+	f := &fakeMachine{config: "{", exit: 5}
+	code, _ := run(f, "--job", "a", "--", "true")
+	if code != 5 || f.ran == nil {
+		t.Fatalf("exit = %d, ran %v", code, f.ran)
+	}
+	d := document(t, f.writes[1])
+	if len(d.Issues) != 1 || d.Issues[0].Code != core.IssueNoContext {
+		t.Errorf("issues = %v", d.Issues)
 	}
 }
 

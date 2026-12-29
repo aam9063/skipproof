@@ -107,6 +107,9 @@ func explain(ctx context.Context, deps Deps, job, head, records string) (Report,
 	if records == "" {
 		records = filepath.Join(committed.Root, ".skipproof", "records")
 	}
+	if records, err = filepath.Abs(records); err != nil {
+		return Report{}, err
+	}
 	machine := core.Machine{Platform: w.Platform(), Origin: w.Origin(ctx), Env: deps.Env, Now: deps.Now}
 	outcome := core.DecideJobs(w, committed, records, machine, []string{job})[0]
 	d := outcome.Decision

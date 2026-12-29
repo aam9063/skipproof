@@ -114,7 +114,8 @@ func build(ctx context.Context, o options, deps Deps) (core.Record, string, erro
 
 	documents, consumed, err := read(w, filepath.Join(o.in, o.job))
 	if err != nil {
-		return none, "", err
+		// Unreadable documents would block every later record.
+		return none, "", errors.Join(err, discard(w, consumed))
 	}
 	workflows, err := workflows(ctx, w, committed)
 	if err != nil {
@@ -134,6 +135,10 @@ func build(ctx context.Context, o options, deps Deps) (core.Record, string, erro
 		if removeErr := w.Remove(path); removeErr != nil && !isMissing(removeErr) {
 			return none, "", fmt.Errorf("remove the old record: %w", removeErr)
 		}
+		// A later attempt must not inherit this failure.
+		if removeErr := discard(w, consumed); removeErr != nil {
+			return none, "", removeErr
+		}
 	}
 	if err != nil {
 		return none, "", err
@@ -146,12 +151,16 @@ func build(ctx context.Context, o options, deps Deps) (core.Record, string, erro
 		return none, "", fmt.Errorf("save record: %w", err)
 	}
 	// Consumed documents would otherwise count towards the next record.
-	for _, p := range consumed {
+	return record, path, discard(w, consumed)
+}
+
+func discard(w Workspace, paths []string) error {
+	for _, p := range paths {
 		if err := w.Remove(p); err != nil {
-			return none, "", fmt.Errorf("remove %s: %w", p, err)
+			return fmt.Errorf("remove %s: %w", p, err)
 		}
 	}
-	return record, path, nil
+	return nil
 }
 
 func isMissing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
@@ -166,11 +175,11 @@ func read(w Workspace, dir string) ([]core.Document, []string, error) {
 	for _, p := range paths {
 		data, err := w.ReadFile(p)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read %s: %w", p, err)
+			return nil, paths, fmt.Errorf("read %s: %w", p, err)
 		}
 		var d core.Document
 		if err := json.Unmarshal(data, &d); err != nil {
-			return nil, nil, fmt.Errorf("parse %s: %w", p, err)
+			return nil, paths, fmt.Errorf("parse %s: %w", p, err)
 		}
 		documents = append(documents, d)
 	}
@@ -180,7 +189,8 @@ func read(w Workspace, dir string) ([]core.Document, []string, error) {
 func workflows(ctx context.Context, w Workspace, c core.Committed) ([]string, error) {
 	var contents []string
 	for path, entry := range c.Tree {
-		if !strings.HasPrefix(path, ".github/") {
+		// Actions can use further local actions from anywhere in the tree.
+		if name := filepath.Base(path); !strings.HasPrefix(path, ".github/") && name != "action.yml" && name != "action.yaml" {
 			continue
 		}
 		data, err := w.Blob(ctx, c.Root, entry.Hash)

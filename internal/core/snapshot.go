@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -73,6 +74,24 @@ func LoadRecord(repo Repository, dir, job string) *Record {
 	return &r
 }
 
+// committedRecord reports a record file that the evaluated commit itself
+// provides, or reaches through a tracked link or submodule.
+func committedRecord(tree Tree, root, file string) bool {
+	if path.IsAbs(file) {
+		rel, inside := strings.CutPrefix(path.Clean(file), strings.TrimSuffix(root, "/")+"/")
+		if !inside {
+			return false
+		}
+		file = rel
+	}
+	for p := path.Clean(file); p != "." && p != "/" && p != ".."; p = path.Dir(p) {
+		if _, tracked := tree[p]; tracked {
+			return true
+		}
+	}
+	return false
+}
+
 // Outcome is the decision of one job.
 type Outcome struct {
 	Job      string
@@ -94,6 +113,10 @@ func DecideJobs(repo Repository, c Committed, records string, m Machine, jobs []
 	outcomes := []Outcome{}
 	for _, job := range slices.Sorted(slices.Values(jobs)) {
 		record := LoadRecord(repo, records, job)
+		// SAFETY: a pull request must not supply the proof of its own skip.
+		if record != nil && committedRecord(c.Tree, c.Root, RecordPath(records, job)) {
+			record = &Record{}
+		}
 		d := Evaluate(c.Config, record, Situation{
 			Job: job, Head: c.Tree, Now: m.Now, Platform: m.Platform,
 			Env:           HashEnv(c.Config.Jobs[job].Env, m.Env),

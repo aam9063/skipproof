@@ -100,15 +100,17 @@ func Run(ctx context.Context, args []string, deps Deps, stderr io.Writer) int {
 		report("trace: find the work tree: %v", err)
 		return ExitInternal
 	}
+	// A mistake in the repository must not stop the tests: the command still
+	// runs and its observations are not reusable.
+	var unknown []core.Issue
 	commit, err := deps.Repo.Resolve(ctx, "HEAD")
 	if err != nil {
-		report("trace: find the commit: %v", err)
-		return ExitInternal
+		unknown = append(unknown, core.Issue{Code: core.IssueNoContext, Detail: err.Error()})
 	}
 	env, err := declaredEnv(deps, root, o.job)
 	if err != nil {
-		report("trace: %v", err)
-		return ExitInternal
+		env = []core.EnvHash{}
+		unknown = append(unknown, core.Issue{Code: core.IssueNoContext, Detail: err.Error()})
 	}
 	if o.out == "" {
 		o.out = filepath.Join(root, ".skipproof", "observations")
@@ -145,6 +147,7 @@ func Run(ctx context.Context, args []string, deps Deps, stderr io.Writer) int {
 	if o.setup {
 		doc.Issues = core.SetupIssues(doc.Issues)
 	}
+	doc.Issues = append(doc.Issues, unknown...)
 
 	// From here on the command has run, so its exit code is what matters.
 	if err := save(deps.Store, path, doc); err != nil {

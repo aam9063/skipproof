@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 )
@@ -16,6 +17,12 @@ const ConfigPath = ".skipproof.json"
 const (
 	ModeShadow  = "shadow"
 	ModeEnforce = "enforce"
+)
+
+// Defaults of the settings a configuration may leave out.
+const (
+	DefaultRecordTTLDays = 7 // BRIEF.md section 7, rule 7
+	DefaultSamplePercent = 5 // of the skips run anyway, rule 10
 )
 
 // Dependencies is an untracked directory that a lockfile fully determines.
@@ -59,6 +66,9 @@ func ParseConfig(data []byte) (Config, error) {
 	if err := decoder.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", ConfigPath, err)
 	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New(ConfigPath + ": content after the configuration")
+	}
 	if c.SchemaVersion != SchemaVersion {
 		return Config{}, fmt.Errorf("%s: schema_version must be %d", ConfigPath, SchemaVersion)
 	}
@@ -73,11 +83,11 @@ func ParseConfig(data []byte) (Config, error) {
 		return Config{}, fmt.Errorf("%s: mode must be %q or %q", ConfigPath, ModeShadow, ModeEnforce)
 	}
 	if c.RecordTTLDays == 0 {
-		c.RecordTTLDays = 7
+		c.RecordTTLDays = DefaultRecordTTLDays
 	}
 	if c.SamplePercent == nil {
-		five := 5
-		c.SamplePercent = &five
+		percent := DefaultSamplePercent
+		c.SamplePercent = &percent
 	}
 	if c.RecordTTLDays < 0 || *c.SamplePercent < 0 || *c.SamplePercent > 100 {
 		return Config{}, errors.New(ConfigPath + ": record_ttl_days must be positive and sample_percent between 0 and 100")
@@ -85,6 +95,9 @@ func ParseConfig(data []byte) (Config, error) {
 	for name, job := range c.Jobs {
 		if !ValidJobName(name) {
 			return Config{}, fmt.Errorf("%s: invalid job name %q", ConfigPath, name)
+		}
+		if job.TracedSteps < 0 {
+			return Config{}, fmt.Errorf("%s: %s: traced_steps must be positive", ConfigPath, name)
 		}
 		if job.TracedSteps == 0 {
 			job.TracedSteps = 1

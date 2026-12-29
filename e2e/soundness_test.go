@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -263,8 +264,18 @@ func TestSoundnessErrorsAreNotSkips(t *testing.T) {
 // Rule 5: what the Docker daemon reads never shows in a trace.
 func TestSoundnessRule5DockerSocket(t *testing.T) {
 	dir := repository(t, "cases")
+	daemon := filepath.Join(t.TempDir(), "docker.sock")
+	listener, err := net.Listen("unix", daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	document, _ := traced(t, dir, "python3", "-c",
-		"import socket; socket.socket(socket.AF_UNIX).connect_ex('/var/run/docker.sock')")
+		"import socket; socket.socket(socket.AF_UNIX).connect('"+daemon+"')")
 	if len(document.Issues) != 1 || document.Issues[0].Code != core.IssueUnixSocket {
 		t.Errorf("issues = %v, want %s", document.Issues, core.IssueUnixSocket)
 	}
@@ -277,5 +288,45 @@ func TestSoundnessRule8ColdCaches(t *testing.T) {
 	_, code := traced(t, dir, "sh", "-c", `test "$GOCACHE" != /tmp/warm-cache && test "$PYTHONDONTWRITEBYTECODE" = 1`)
 	if code != 0 {
 		t.Errorf("the command saw the warm cache (exit %d)", code)
+	}
+}
+
+func TestSoundnessForgedRecordInTheCommit(t *testing.T) {
+	dir := project(t, enforce)
+	passOnMain(t, dir, onMain, script)
+	write(t, dir, "src/a.txt", "b\n")
+	commit(t, dir)
+	passOnMain(t, dir, onMain, script)
+	git(t, dir, "add", "-f", ".skipproof/records/unit.json")
+	git(t, dir, "commit", "-qm", "forge")
+	expectDecision(t, decision(t, dir, onPull), "run", core.ReasonRecordInvalid, "")
+}
+
+func TestSoundnessNestedLocalActions(t *testing.T) {
+	dir := project(t, enforce)
+	write(t, dir, ".github/workflows/ci.yml", "jobs: {a: {steps: [{uses: ./tools/act}]}}\n")
+	write(t, dir, "tools/act/action.yml", "runs:\n  steps:\n    - uses: ./tools/other\n")
+	write(t, dir, "tools/other/action.yml", "runs: {}\n")
+	commit(t, dir)
+	passOnMain(t, dir, onMain, script)
+	write(t, dir, "tools/other/action.yml", "runs: {changed: true}\n")
+	commit(t, dir)
+	expectDecision(t, decision(t, dir, onPull), "run", core.ReasonInput, "tools/other/action.yml")
+}
+
+func TestSoundnessARetryAfterAFailureRecords(t *testing.T) {
+	dir := project(t, enforce)
+	skipproof(t, dir, onMain, "trace", "--job", "unit", "--", "false")
+	skipproof(t, dir, onMain, "record", "--job", "unit")
+	if out, code := passOnMain(t, dir, onMain, script); code != 0 {
+		t.Errorf("record after a retry: %d %s", code, out)
+	}
+}
+
+func TestTraceRunsDespiteABrokenConfiguration(t *testing.T) {
+	dir := project(t, "{")
+	out, code := skipproof(t, dir, onMain, "trace", "--job", "unit", "--", "sh", "-c", "echo ran")
+	if code != 0 || !strings.Contains(out, "ran") {
+		t.Errorf("exit %d: %s", code, out)
 	}
 }
