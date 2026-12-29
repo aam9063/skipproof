@@ -160,6 +160,8 @@ func TestParse(t *testing.T) {
 		{"a relative socket name belongs to the process's directory",
 			[]string{`10 connect(3<socket:[7]>, {sa_family=AF_UNIX, sun_path="s.sock"}, 110) = 0`},
 			[]string{"connect unix:/w/s.sock 7 ok"}},
+		{"a dying thread may show a number instead of ???",
+			[]string{`11 syscall_0x4968( <unfinished ...>`, `11 +++ exited with 0 +++`}, nil},
 		{"garbage fails closed", []string{`10 what is this`}, []string{"issue unparsed-trace"}},
 		{"relative path from an unknown process", []string{`10 access("/z", F_OK) = 0`, `99 access("a", F_OK) = 0`}, []string{"stat /z", "issue unparsed-trace"}},
 		{"file call that never returned", []string{`10 openat(AT_FDCWD</w>, "a", O_RDONLY <unfinished ...>`}, []string{"issue incomplete-trace"}},
