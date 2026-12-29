@@ -27,3 +27,7 @@
 - Reviewing the fix mattered as much: the second correction broke Ctrl-C and the
   validator rejected it.
 - `decide` takes 237 ms on 50,000 files.
+
+## 2026-12-29: first backtests
+
+On four of the owner's repositories no median wait dropped. CI that takes under two or three minutes has nothing to gain from a separate deciding job. See `docs/evaluation.md`.

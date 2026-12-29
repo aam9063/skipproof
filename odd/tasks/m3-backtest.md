@@ -33,3 +33,5 @@ Size: large. Branch: `feat/m3-backtest`.
 - **L11** 2026-12-29. More shapes of the dying-thread calls: known-path lookups count, unnamed opens and timestamp changes are ignored. One run in about 110 of `go-basic` still ends as incomplete-trace ("no exit status"), cause not captured; it resolves to run.
 - **L12** 2026-12-29. New review: a matrix that only expanded in a later run hid its failure; failing-on-base ignored a pass on the base; the `gh` token was not bound to the API host. Fixed with tests.
 - **L13** 2026-12-29. RDD: approved and acknowledged (lineage review-f30793f31ec20dd5). T4 (real repositories) follows in its own change.
+- **L14** 2026-12-29. T4 partly done, see `docs/evaluation.md`: four repositories of the owner, none reaches the 20% bar. Found and fixed: the `statx` probe of Rust tools (PR #7).
+- **L15** 2026-12-29. Public repositories not measured: reading their Actions history was not permitted in this session. M3 stays open and, by `BRIEF.md` section 9, the decision to continue goes to Albert. M4 and M5 are not started.
