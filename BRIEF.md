@@ -225,9 +225,10 @@ pull_request ->  job "skipproof" (decide, segundos)  ->  jobs con `if:` según l
 4. El archivo del workflow, las actions locales y la configuración de skipproof son siempre entradas de todos los jobs.
 5. Son **no reutilizables**, con motivo visible, los jobs en los que se detecte:
    - Conexión de red fuera de loopback en un paso que no esté marcado como `setup`.
+   - Conexión a un puerto local (loopback) o a un socket Unix que el propio job no haya abierto.
    - Conexión al socket de Docker: lo que lee el daemon no aparece en la traza.
    - Uso de `io_uring`, que permite abrir archivos sin pasar por las llamadas que trazamos.
-   - Lectura de un archivo no versionado que ningún paso trazado del job haya creado.
+   - Lectura de un archivo no versionado dentro del workspace que ningún paso trazado del job haya creado. Lo que está fuera del workspace queda cubierto por la imagen del runner, que forma parte de la clave del registro (regla 7).
    - Traza incompleta o que no se pueda interpretar.
 6. `node_modules` y similares se justifican por el lockfile, y solo si el paso `setup` se ha trazado o declarado.
 7. Los registros caducan (7 días por defecto) e incluyen sistema, arquitectura, imagen del runner y las variables de entorno declaradas. Guarda hashes, nunca valores de variables ni secretos.
