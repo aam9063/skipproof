@@ -16,7 +16,7 @@ Size: large. Branch: `feat/m4-action`.
 - [x] T1 (S4): `fetch`, which reads the records of a default branch run.
 - [x] T2 (S3): `decide --summary`.
 - [x] T3 (S1, S5): `action.yml`.
-- [ ] T4 (S6): own CI and verification on a real pull request.
+- [x] T4 (S6): own CI and verification on a real pull request.
 
 ## Log
 
@@ -27,3 +27,5 @@ Size: large. Branch: `feat/m4-action`.
 - **L5** 2026-12-29. `fetch`, `decide --summary` and `action.yml` written; actionlint and zizmor pass. In this repository only `check` is gated.
 - **L6** 2026-12-29. RDD lineage review-9e4c3db005bfe7be approved and acknowledged. Fixed afterwards: a failed fetch wrote some records, an unknown command passed, a failed upload failed the job.
 - **L7** 2026-12-29. On the push to `dev` (run 52626705628) `check` was traced and recorded, 254 inputs, and `publish records` uploaded `skipproof-records`.
+- **L8** 2026-12-29. Pull request 10 changed only this file: the comment said `check run (would skip) inputs-unchanged`, and `check` ran and passed. Deciding job 26 s, `check` 106 s.
+- **L9** Pending: `BRIEF.md` M4 asks for a skip verified in `enforce` with a required check in a test repository. No repository was created and this one stays in `shadow`, so that is not verified.
