@@ -15,8 +15,8 @@ Size: large. Branch: `feat/m1-reliable-tracing` from `dev`.
 
 ## Tasks
 
-- [ ] T1 (S2, S3, S4, S5): observation types, event reduction and tree comparison in `internal/core`.
-- [ ] T2 (S3, S4): `strace` output parser in `internal/platform/strace`.
+- [x] T1 (S2, S3, S4, S5): observation types, event reduction and tree comparison in `internal/core`.
+- [x] T2 (S3, S4): `strace` output parser in `internal/platform/strace`.
 - [ ] T3 (S1, S7): runner, `trace` command and git trees.
 - [ ] T4 (S6, S8): fixtures, `make fixtures`, end-to-end tests, overhead.
 
