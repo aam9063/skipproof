@@ -332,3 +332,10 @@ func TestTraceRunsDespiteABrokenConfiguration(t *testing.T) {
 		t.Errorf("exit %d: %s", code, out)
 	}
 }
+
+// Rule 10: some of the skips of enforce run anyway.
+func TestSoundnessSampledSkipsRun(t *testing.T) {
+	dir := project(t, `{"schema_version":1,"mode":"enforce","sample_percent":100,"jobs":{"unit":{}}}`)
+	passOnMain(t, dir, onMain, script)
+	expectDecision(t, decision(t, dir, onPull), "run", core.ReasonSample, "")
+}

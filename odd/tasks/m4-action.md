@@ -1,0 +1,26 @@
+# M4: GitHub Action
+
+Size: large. Branch: `feat/m4-action`.
+
+## Specs
+
+- **S1** A composite action with four commands: `setup`, `decide`, `record`, `save`.
+- **S2** Modes `shadow` and `enforce` come from `.skipproof.json`. In `shadow` nothing is skipped.
+- **S3** `decide` writes the job summary and keeps one comment per pull request up to date. A read-only token is not an error.
+- **S4** Records are only taken from runs of the default branch (`BRIEF.md` section 7 rule 3).
+- **S5** Any failure of the action leaves every job running.
+- **S6** This repository uses it in its own CI in `shadow`.
+
+## Tasks
+
+- [ ] T1 (S4): `records fetch`, which reads the records of a default branch run.
+- [ ] T2 (S3): `decide --summary`.
+- [ ] T3 (S1, S5): `action.yml`.
+- [ ] T4 (S6): own CI and verification on a real pull request.
+
+## Log
+
+- **L1** Original request, verbatim: "no pares hasta terminar el proyecto", with "Te autorizo rdd y solo haz terminar el proyecto pero nada de release ni publicar en marketplace".
+- **L2** 2026-12-29. Started although the M3 evaluation is incomplete and no measured repository reaches the 20% bar (`docs/evaluation.md`). The owner has the data; the decision stays open.
+- **L3** 2026-12-29. The Actions cache is not used as the store, unlike `BRIEF.md` section 6: a pull request reads its own cache scope first, so one commit could save a forged record that the next one trusts. Records travel as artifacts, and their run is checked by API for event, branch and repository.
+- **L4** 2026-12-29. No release exists, so the action builds skipproof from the source of the pinned commit instead of downloading a binary.

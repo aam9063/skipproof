@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aam9063/skipproof/internal/features/backtest"
+	"github.com/aam9063/skipproof/internal/features/fetch"
 )
 
 func client(t *testing.T, handler http.HandlerFunc) (*Client, *[]time.Duration) {
@@ -185,5 +186,38 @@ func TestTheTokenNeedsAnEncryptedAPI(t *testing.T) {
 		if _, err := New(api, "o/r", "tok", t.TempDir(), false, io.Discard); (err == nil) != ok {
 			t.Errorf("%s: %v", api, err)
 		}
+	}
+}
+
+func TestPublishedRecords(t *testing.T) {
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/actions/workflows/ci.yml/runs":
+			if r.URL.Query().Get("branch") != "main" || r.URL.Query().Get("status") != "completed" {
+				t.Errorf("query %s", r.URL.RawQuery)
+			}
+			reply(t, w, `{"workflow_runs":[{"id":4,"event":"push","head_branch":"main","head_repository":{"full_name":"o/r"}}]}`)
+		case "/repos/o/r/actions/runs/4/artifacts":
+			reply(t, w, `{"artifacts":[{"id":1,"name":"skipproof-records","expired":true},{"id":2,"name":"skipproof-records"}]}`)
+		case "/repos/o/r/actions/runs/5/artifacts":
+			reply(t, w, `{"artifacts":[]}`)
+		case "/repos/o/r/actions/artifacts/2/zip":
+			http.Redirect(w, r, "/blob", http.StatusFound)
+		case "/blob":
+			reply(t, w, "PK-bytes")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	p := Publisher{c}
+	runs, err := p.Runs(context.Background(), "ci.yml", "main")
+	if err != nil || len(runs) != 1 || runs[0] != (fetch.Run{ID: 4, Event: "push", Branch: "main", Repository: "o/r"}) {
+		t.Fatalf("%v %v", runs, err)
+	}
+	if data, err := p.Archive(context.Background(), 4, "skipproof-records"); err != nil || string(data) != "PK-bytes" {
+		t.Errorf("%q %v", data, err)
+	}
+	if data, err := p.Archive(context.Background(), 5, "skipproof-records"); err != nil || data != nil {
+		t.Errorf("%q %v", data, err)
 	}
 }

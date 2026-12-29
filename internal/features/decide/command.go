@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aam9063/skipproof/internal/core"
 )
@@ -55,8 +57,8 @@ type Report struct {
 }
 
 type options struct {
-	base, head, records, output string
-	json                        bool
+	base, head, records, output, summary string
+	json                                 bool
 }
 
 // Run executes `skipproof decide`.
@@ -73,6 +75,7 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 	flags.StringVar(&o.head, "head", "HEAD", "commit to be tested; the merge commit on pull_request")
 	flags.StringVar(&o.records, "records", "", "record directory")
 	flags.StringVar(&o.output, "github-output", "", "append the skip list to this file")
+	flags.StringVar(&o.summary, "summary", "", "append the decisions as Markdown to this file")
 	flags.BoolVar(&o.json, "json", false, "print the report as JSON")
 	switch err := flags.Parse(args); {
 	case errors.Is(err, flag.ErrHelp):
@@ -89,6 +92,11 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 	}
 	if err := write(stdout, report, o.json); err != nil {
 		return fail(ExitInternal, fmt.Errorf("write output: %w", err))
+	}
+	if o.summary != "" {
+		if err := deps.Workspace.Append(o.summary, markdown(report)); err != nil {
+			return fail(ExitInternal, fmt.Errorf("write %s: %w", o.summary, err))
+		}
 	}
 	if o.output != "" {
 		if err := deps.Workspace.Append(o.output, githubOutput(report)); err != nil {
@@ -173,4 +181,38 @@ func write(w io.Writer, r Report, asJSON bool) error {
 		}
 	}
 	return nil
+}
+
+// markdown is the job summary and the pull request comment.
+func markdown(r Report) string {
+	var s strings.Builder
+	fmt.Fprintf(&s, "### skipproof (%s mode)\n\n| Job | Decision | Why |\n|---|---|---|\n", r.Mode)
+	for _, j := range r.Jobs {
+		decision := j.Decision
+		if j.WouldSkip && j.Decision == "run" {
+			decision = "run (would skip)"
+		}
+		why := string(j.Reason)
+		if j.Path != "" {
+			why += " " + code(j.Path)
+		}
+		fmt.Fprintf(&s, "| %s | %s | %s |\n", j.Job, decision, why)
+	}
+	fmt.Fprintf(&s, "\nCommit %.12s. A skip means the recorded inputs did not change, not that nothing can fail.\n", r.Head)
+	return s.String()
+}
+
+// code quotes a file name, which a pull request chooses, so that it cannot
+// break the table or add markup or mentions.
+func code(path string) string {
+	clean := strings.Map(func(c rune) rune {
+		switch {
+		case c == '`' || unicode.IsControl(c):
+			return '?'
+		case c == '|':
+			return '/'
+		}
+		return c
+	}, path)
+	return "`" + clean + "`"
 }
