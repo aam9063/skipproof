@@ -37,8 +37,12 @@ lint-workflows:
 	actionlint
 	zizmor $(ZIZMOR_FLAGS) .github/workflows
 
+# Copies each fixture into its own git repository under a new temporary directory.
 fixtures:
-	@echo "make fixtures: not implemented until M1" >&2; exit 1
+	@dir=$$(mktemp -d) && for f in testdata/repos/*; do \
+		cp -R "$$f" "$$dir/" && ( cd "$$dir/$${f##*/}" && git init -q && git add -A && \
+		git -c user.name=fixture -c user.email=fixture@invalid commit -qm fixture ) || exit 1; \
+	done && echo "$$dir"
 
 test-soundness:
 	@echo "make test-soundness: not implemented until M2" >&2; exit 1

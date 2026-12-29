@@ -9,3 +9,12 @@
 - Found while checking the design: a failing `skipproof` job would have made
   dependent required jobs report Success. Gated jobs need an explicit
   condition that runs them when the decision is missing.
+
+## 2026-12-29, M1
+
+- Node 22 asks for `io_uring` on its own. Treating that as non-reusable would
+  have excluded every Node job, so tracing refuses it instead.
+- Running real fixtures found what unit tests did not: Go looks up an empty path
+  that was read as "the repository root does not exist".
+- `node --test` lists `docs/` and `web/` without reading them, as the brief said.
+- Tracing overhead on tiny fixtures: +35 % to +131 % (`performance.md`).

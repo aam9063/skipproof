@@ -40,4 +40,3 @@ linters:
         text: "core takes time"
       - path: '^e2e/'
         linters: [gosec]
-        text: G204

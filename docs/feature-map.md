@@ -4,7 +4,7 @@ Maps a report to a command, a code location and a way to reproduce it. Update it
 in the same PR that adds, renames or removes a command, flag, output field or
 Action input.
 
-Only `doctor` exists today. Entries marked *planned* describe the contract in
+Only `doctor` and `trace` exist today. Entries marked *planned* describe the contract in
 `BRIEF.md`; their code does not exist yet.
 
 ## Doctor
@@ -19,11 +19,17 @@ Only `doctor` exists today. Entries marked *planned* describe the contract in
 - Fixtures and tests: `internal/features/doctor/doctor_test.go`, `e2e/doctor_test.go`
 - Known pitfalls: a missing strace fails only on Linux, because `decide`, `explain` and `backtest` do not trace
 
-## Trace (planned, M1)
+## Trace
 
-- What it is: runs a command under strace, keeps its exit code and saves what it observed
-- How to reach it: `skipproof trace --job <id> -- <cmd>`
-- Code location: `internal/features/trace/`
+- What it is: runs a command under strace, keeps its exit code and saves what it read, listed or looked for
+- Sub-features: inputs (`content`, `exists`, `listing`, `absent`), reasons that make a job non-reusable, raw log
+- How to reach it: `skipproof trace --job <id> [--json] [--keep-raw] [--out <dir>] -- <cmd>`
+- Exit codes: the command's own (128+n for signal n); 2 usage error, 3 the command was not run
+- Output: `<out>/<job>/<time>.json` with `schema_version`, `job`, `exit_code`, `observations[].path|kind`, `issues[].code|detail`. Default `<out>`: `$RUNNER_TEMP/skipproof`, else `.skipproof/observations`. `--json` prints the summary to stderr, because stdout belongs to the command
+- Code location: `internal/features/trace/`, `internal/platform/strace/` (runner and parser), `internal/core/reduce.go` (events to inputs), `internal/core/tree.go` (comparison)
+- External systems: strace, git
+- Fixtures and tests: `testdata/repos/`, `make fixtures`, `e2e/trace_test.go`
+- Known pitfalls: a command that leaves background processes keeps `strace` waiting; a shebang interpreter is opened by the kernel and not observed; setuid programs (`sudo`) lose privileges; `io_uring` is refused so programs fall back to traced calls
 
 ## Record (planned, M2)
 
