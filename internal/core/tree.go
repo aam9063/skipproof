@@ -89,7 +89,7 @@ func compare(o Observation, base, head index) string {
 		switch {
 		case was != "":
 			return ReasonNotAbsent
-		case is != "":
+		case is != "" || reroutedAbove(o.Path, base, head):
 			return ReasonCreated
 		}
 	case KindExists, KindContent, KindListing:
@@ -103,13 +103,24 @@ func compare(o Observation, base, head index) string {
 		// A stat shows the size, so a test on it can change the outcome.
 		case o.Kind == KindExists && base.tree[o.Path].Size != head.tree[o.Path].Size:
 			return ReasonContent
-		case o.Kind == KindListing && !sameChildren(base.children[o.Path], head.children[o.Path]):
+		case o.Kind == KindListing && (base.tree[o.Path].Hash != head.tree[o.Path].Hash || !sameChildren(base.children[o.Path], head.children[o.Path])):
 			return ReasonListing
 		}
 	default:
 		return ReasonUnknown
 	}
 	return ""
+}
+
+// reroutedAbove reports an ancestor of p that is a link or submodule in head
+// and was not the same one in base, so looking p up may now find something.
+func reroutedAbove(p string, base, head index) bool {
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if e, ok := head.tree[d]; ok && e != base.tree[d] {
+			return true
+		}
+	}
+	return false
 }
 
 func sameChildren(a, b map[string]string) bool {

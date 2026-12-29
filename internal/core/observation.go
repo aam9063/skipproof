@@ -6,6 +6,7 @@ type Kind string
 // Observation kinds.
 const (
 	KindContent Kind = "content"
+	// KindExists is what a stat shows: presence, type, mode and size.
 	KindExists  Kind = "exists"
 	KindListing Kind = "listing"
 	KindAbsent  Kind = "absent"

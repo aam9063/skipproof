@@ -4,7 +4,7 @@ import "testing"
 
 func TestDiff(t *testing.T) {
 	file := func(h string) Entry { return Entry{Mode: "100644", Hash: h} }
-	base := Tree{"a": file("1"), "d/x": file("2"), "d/sub/y": file("3")}
+	base := Tree{"a": file("1"), "d/x": file("2"), "d/sub/y": file("3"), "m": {Mode: "160000", Hash: "1"}}
 	with := func(edit func(Tree)) Tree {
 		head := Tree{}
 		for k, v := range base {
@@ -22,6 +22,9 @@ func TestDiff(t *testing.T) {
 		{"same content", Observation{"a", KindContent}, base, false},
 		{"edited content", Observation{"a", KindContent}, with(func(t Tree) { t["a"] = file("9") }), true},
 		{"exists sees size", Observation{"a", KindExists}, with(func(t Tree) { t["a"] = Entry{Mode: "100644", Hash: "2", Size: "9"} }), true},
+		{"listing a submodule that moved", Observation{"m", KindListing}, with(func(t Tree) { t["m"] = Entry{Mode: "160000", Hash: "2"} }), true},
+		{"absent below a submodule that moved", Observation{"m/x", KindAbsent}, with(func(t Tree) { t["m"] = Entry{Mode: "160000", Hash: "2"} }), true},
+		{"absent path reached by a new link", Observation{"new/a", KindAbsent}, with(func(t Tree) { t["new"] = Entry{Mode: "120000", Hash: "7"} }), true},
 		{"mode change", Observation{"a", KindContent}, with(func(t Tree) { t["a"] = Entry{Mode: "100755", Hash: "1"} }), true},
 		{"deleted content", Observation{"a", KindContent}, with(func(t Tree) { delete(t, "a") }), true},
 		{"exists ignores content", Observation{"a", KindExists}, with(func(t Tree) { t["a"] = file("9") }), false},
