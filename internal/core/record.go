@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -230,4 +231,16 @@ func alwaysInputs(tree Tree, workflows []string) []Observation {
 		observations = append(observations, Observation{Path: d, Kind: KindListing})
 	}
 	return observations
+}
+
+// ParseRecord reads a stored record of job.
+func ParseRecord(data []byte, job string) (*Record, error) {
+	var r Record
+	if err := json.Unmarshal(data, &r); err != nil {
+		return nil, fmt.Errorf("record of %s: %w", job, err)
+	}
+	if r.SchemaVersion != SchemaVersion || r.Job != job {
+		return nil, fmt.Errorf("record of %s: it is for job %q with schema %d", job, r.Job, r.SchemaVersion)
+	}
+	return &r, nil
 }

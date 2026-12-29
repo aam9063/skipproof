@@ -2,6 +2,7 @@ package strace
 
 import (
 	"net"
+	"regexp"
 	"strings"
 
 	"github.com/aam9063/skipproof/internal/core"
@@ -23,6 +24,16 @@ var processOnly = map[string]bool{
 func unreadable(name string) bool {
 	return name == "???" || strings.HasPrefix(name, "syscall_0x")
 }
+
+// unnamedRead reports a read-only open whose path strace only saw as an
+// address, because the thread died first.
+//
+// SAFETY: like unreadable, only for calls that never returned.
+func unnamedRead(call string) bool {
+	return unnamedOpen.MatchString(call)
+}
+
+var unnamedOpen = regexp.MustCompile(`^openat\([^"]*, 0x[0-9a-f]+, O_RDONLY(\|O_(CLOEXEC|DIRECTORY|NOCTTY|NOFOLLOW|NONBLOCK|LARGEFILE))*$`)
 
 // cwdRelative is the sentinel for calls whose path is relative to the working directory.
 const cwdRelative = -1

@@ -59,11 +59,18 @@ Action input.
 - Code location: `internal/features/explain/`
 - Known pitfalls: run it with the same environment as `decide`, or the reason differs
 
-## Backtest (planned, M3)
+## Backtest
 
-- What it is: simulates decisions on past pull requests and reports wait time and missed failures
-- How to reach it: `skipproof backtest --prs 50`
-- Code location: `internal/features/backtest/`
+- What it is: replays merged pull requests with today's records and reports the wait time and runner minutes skipping would have saved, and the failures it would have hidden
+- Sub-features: missed failure classes (`probably-flaky`, `failing-on-base`, `unexplained`), verdict, cache and resume, rate limit waits
+- How to reach it: `skipproof backtest [--prs 50] [--repo owner/name] [--records <dir>] [--cache <dir>] [--refresh] [--decide-cost 30s] [--json] [--markdown <file>] [--html <file>]`
+- Exit codes: 0 report produced, 2 usage error, 3 no report (configuration, record or API failure)
+- Output: with `--json`, `schema_version`, `before|after.wait_p50_ns|wait_p90_ns|runner_minutes`, `missed_failures[]`, `not_evaluated[]`, `pull_requests[]`
+- Configuration: `jobs.<id>.check` is the job name GitHub shows when it differs from `<id>`; matrix instances and called workflows are matched by prefix
+- Code location: `internal/features/backtest/`, `internal/core/backtest.go`, `internal/platform/github/`
+- External systems: GitHub REST API (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`)
+- Fixtures and tests: `internal/features/backtest/command_test.go`, `internal/platform/github/client_test.go`
+- Known pitfalls: a tool that walks the whole tree (`gofmt -l .`) reads `.git` and makes a record non-reusable; so does Go's VCS stamping, avoided with `GOFLAGS=-buildvcs=false`
 
 ## GitHub Action (planned, M4)
 

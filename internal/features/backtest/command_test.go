@@ -1,0 +1,172 @@
+package backtest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aam9063/skipproof/internal/core"
+)
+
+type fake struct {
+	files map[string]string
+}
+
+func (f fake) Root(context.Context) (string, error)             { return "/w", nil }
+func (f fake) OriginRepository(context.Context) (string, error) { return "o/r", nil }
+func (f fake) Write(path string, data []byte) error             { f.files[path] = string(data); return nil }
+func (f fake) ReadFile(path string) ([]byte, error) {
+	if content, ok := f.files[path]; ok {
+		return []byte(content), nil
+	}
+	return nil, fs.ErrNotExist
+}
+
+const workflowFile = `
+jobs:
+  build: {runs-on: x}
+  tests:
+    name: Unit tests
+    needs: build
+    strategy: {matrix: {v: [1, 2]}}
+`
+
+var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func minutes(n int) time.Time { return t0.Add(time.Duration(n) * time.Minute) }
+
+type history struct{}
+
+func (history) MergedPulls(context.Context, int) ([]Pull, error) {
+	return []Pull{{Number: 1, Base: "base", Head: "docs"}, {Number: 2, Base: "base", Head: "code"}, {Number: 3, Base: "gone", Head: "docs"}}, nil
+}
+
+func (history) MergeBase(_ context.Context, base, _ string) (string, error) {
+	if base == "gone" {
+		return "", errors.New("commit unavailable")
+	}
+	return base, nil
+}
+
+func (history) Tree(_ context.Context, commit string) (core.Tree, error) {
+	tree := core.Tree{
+		"src/a": {Mode: "100644", Hash: "1", Size: "1"}, "docs/g": {Mode: "100644", Hash: "1", Size: "1"},
+		".github/workflows/ci.yml": {Mode: "100644", Hash: "wf", Size: "1"},
+	}
+	switch commit {
+	case "docs":
+		tree["docs/g"] = core.Entry{Mode: "100644", Hash: "2", Size: "1"}
+	case "code":
+		tree["src/a"] = core.Entry{Mode: "100644", Hash: "2", Size: "1"}
+	}
+	return tree, nil
+}
+
+func (history) Runs(_ context.Context, commit string) ([]CIRun, error) {
+	if commit == "base" {
+		return nil, nil
+	}
+	id := map[string]int64{"docs": 1, "code": 2}[commit]
+	return []CIRun{{ID: id, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: t0}, {ID: 9, Event: "push", Start: t0}}, nil
+}
+
+func (history) Jobs(context.Context, int64) ([]Job, error) {
+	return []Job{
+		{Name: "build", Conclusion: "success", Attempt: 1, Start: t0, End: minutes(2)},
+		{Name: "Unit tests (1)", Conclusion: "success", Attempt: 1, Start: minutes(2), End: minutes(12)},
+		{Name: "Unit tests (2)", Conclusion: "failure", Attempt: 1, Start: minutes(2), End: minutes(12)},
+	}, nil
+}
+
+func (history) Blob(context.Context, string) ([]byte, error) { return []byte(workflowFile), nil }
+
+func setup(t *testing.T) fake {
+	t.Helper()
+	record := core.Record{
+		SchemaVersion: 1, Job: "tests",
+		Inputs: []core.Input{{Path: "src/a", Kind: core.KindContent, State: "x"}},
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fake{files: map[string]string{
+		"/w/.skipproof.json":               `{"schema_version":1,"jobs":{"tests":{"check":"Unit tests"},"build":{}}}`,
+		"/w/.skipproof/records/tests.json": string(data),
+	}}
+}
+
+func run(f fake, args ...string) (int, string, string) {
+	var out, errOut bytes.Buffer
+	deps := Deps{Workspace: f, Now: t0, Open: func(context.Context, string, string, bool) (Source, error) { return history{}, nil }}
+	code := Run(context.Background(), args, deps, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestBacktest(t *testing.T) {
+	f := setup(t)
+	code, out, errOut := run(f, "--json", "--decide-cost", "0s", "--markdown", "/o.md", "--html", "/o.html")
+	if code != 0 {
+		t.Fatal(errOut)
+	}
+	var r Report
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatal(err)
+	}
+	// Only the documentation change skips the tests, both matrix instances.
+	if len(r.Pulls) != 2 || r.SkippedJobs != 2 || r.GatedJobs != 6 || len(r.Unevaluated) != 1 || r.Unevaluated[0].PR != 3 {
+		t.Fatalf("%+v", r)
+	}
+	if r.Pulls[0].Wait != 12*time.Minute || r.Pulls[0].Simulated != 2*time.Minute || r.Pulls[1].Simulated != 12*time.Minute {
+		t.Errorf("waits %+v", r.Pulls)
+	}
+	want := []core.Missed{{PR: 1, Job: "Unit tests (2)", Class: core.MissedUnexplained}}
+	if !slices.Equal(r.Missed, want) || !strings.HasPrefix(r.Verdict(), "Do not enable") {
+		t.Errorf("missed %v, %s", r.Missed, r.Verdict())
+	}
+	wantJobs := []JobSummary{{"build", "no record"}, {"tests", "usable"}}
+	if !slices.Equal(r.Jobs, wantJobs) {
+		t.Errorf("jobs %v", r.Jobs)
+	}
+	for path, text := range map[string]string{"/o.md": "PR #1 Unit tests (2): unexplained", "/o.html": "<li>PR #3: merge base: commit unavailable</li>"} {
+		if !strings.Contains(f.files[path], text) {
+			t.Errorf("%s lacks %q:\n%s", path, text, f.files[path])
+		}
+	}
+}
+
+func TestBacktestUsageAndFailures(t *testing.T) {
+	for _, args := range [][]string{{"--prs", "0"}, {"--repo", "../x"}, {"extra"}, {"--decide-cost", "-1s"}} {
+		if code, _, _ := run(setup(t), args...); code != ExitUsage {
+			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+	if code, _, _ := run(fake{files: map[string]string{}}); code != ExitInternal {
+		t.Errorf("no configuration: exit %d", code)
+	}
+	f := setup(t)
+	f.files["/w/.skipproof/records/tests.json"] = "{"
+	if code, _, _ := run(f); code != ExitInternal {
+		t.Errorf("broken record: exit %d", code)
+	}
+}
+
+func TestVerdict(t *testing.T) {
+	pulls := []core.PullResult{{}}
+	for after, want := range map[time.Duration]string{
+		130: "Not worth it: the median wait would have grown 30%.",
+		90:  "Probably not worth it: the median wait would have dropped 10%, under the 20% bar.",
+		50:  "The median wait would have dropped 50%.",
+	} {
+		r := Report{Pulls: pulls, Before: Totals{P50: 100}, After: Totals{P50: after}}
+		if got := r.Verdict(); got != want {
+			t.Errorf("%d: %s", after, got)
+		}
+	}
+}

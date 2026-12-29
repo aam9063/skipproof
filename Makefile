@@ -15,7 +15,7 @@ typecheck:
 	go vet -tags e2e ./...
 
 lint:
-	test -z "$$(gofmt -l .)"
+	test -z "$$(gofmt -l cmd internal e2e testdata)"
 	$(GOLANGCI) run ./...
 
 test:

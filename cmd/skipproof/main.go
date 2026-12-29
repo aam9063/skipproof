@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aam9063/skipproof/internal/features/backtest"
 	"github.com/aam9063/skipproof/internal/features/decide"
 	"github.com/aam9063/skipproof/internal/features/doctor"
 	"github.com/aam9063/skipproof/internal/features/explain"
 	"github.com/aam9063/skipproof/internal/features/record"
 	"github.com/aam9063/skipproof/internal/features/trace"
 	"github.com/aam9063/skipproof/internal/platform"
+	"github.com/aam9063/skipproof/internal/platform/github"
 	"github.com/aam9063/skipproof/internal/platform/strace"
 )
 
@@ -26,6 +28,7 @@ commands:
   record    save the inputs of a green job
   decide    say which jobs can be skipped
   explain   say why a job runs or is skipped
+  backtest  replay past pull requests
 `
 
 func main() {
@@ -60,6 +63,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "explain":
 		deps := explain.Deps{Workspace: system, Env: os.LookupEnv, Now: time.Now()}
 		return explain.Run(ctx, args, deps, stdout, stderr)
+	case "backtest":
+		open := func(ctx context.Context, repository, cacheDir string, refresh bool) (backtest.Source, error) {
+			return github.New(os.Getenv("GITHUB_API_URL"), repository, system.GitHubToken(ctx), cacheDir, refresh, stderr)
+		}
+		deps := backtest.Deps{Workspace: system, Now: time.Now(), Open: open}
+		return backtest.Run(ctx, args, deps, stdout, stderr)
 	default:
 		// The exit code already reports the failure if stderr is unwritable.
 		_, _ = fmt.Fprint(stderr, usage)

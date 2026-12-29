@@ -63,7 +63,7 @@ func Parse(r io.Reader, cwd string) ([]core.Event, error) {
 		p.line(l)
 	}
 	for _, unfinished := range p.pending {
-		if name, _, _ := strings.Cut(unfinished, "("); !processOnly[name] && !unreadable(name) {
+		if name, _, _ := strings.Cut(unfinished, "("); !processOnly[name] && !unreadable(name) && !unnamedRead(unfinished) {
 			p.issue(core.IssueIncomplete, name+" did not return")
 		}
 	}
