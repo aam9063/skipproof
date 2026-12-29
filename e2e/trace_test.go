@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/aam9063/skipproof/internal/core"
-	"github.com/aam9063/skipproof/internal/features/trace"
 	"github.com/aam9063/skipproof/internal/platform"
 )
 
@@ -40,13 +39,13 @@ func repository(t *testing.T, fixture string) string {
 	if out, err := exec.Command("cp", "-R", source+"/.", dir).CombinedOutput(); err != nil {
 		t.Fatalf("copy fixture: %v\n%s", err, out)
 	}
-	git(t, dir, "init", "-q")
+	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-qm", "fixture")
 	return dir
 }
 
-func traced(t *testing.T, dir string, command ...string) (trace.Document, int) {
+func traced(t *testing.T, dir string, command ...string) (core.Document, int) {
 	t.Helper()
 	out := t.TempDir()
 	args := append([]string{"trace", "--job", "job", "--out", out, "--"}, command...)
@@ -59,7 +58,7 @@ func traced(t *testing.T, dir string, command ...string) (trace.Document, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var document trace.Document
+	var document core.Document
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +280,8 @@ func TestSignalSentToSkipproof(t *testing.T) {
 	cmd := exec.Command(binary(t), "trace", "--job", "job", "--out", t.TempDir(), "--",
 		"sh", "-c", "touch "+ready+"; exec sleep 20")
 	cmd.Dir = dir
+	// A supervisor has no controlling terminal to deliver signals through.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

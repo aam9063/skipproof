@@ -36,6 +36,7 @@ const (
 	IssueSymlinkLoop     = "symlink-loop"
 	IssueUnhandled       = "unhandled-syscall"
 	IssueUnparsed        = "unparsed-trace"
+	IssueNoContext       = "no-commit-or-configuration"
 	IssueIncomplete      = "incomplete-trace"
 )
 

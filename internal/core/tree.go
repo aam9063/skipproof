@@ -1,7 +1,10 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -25,14 +28,14 @@ type Change struct {
 
 // Change reasons. They are stable.
 const (
-	ReasonContent   = "content-changed"
-	ReasonType      = "type-changed"
-	ReasonListing   = "listing-changed"
-	ReasonCreated   = "path-created"
+	ReasonDifferent = "changed"
 	ReasonUntracked = "untracked-input"
 	ReasonUnknown   = "unknown-kind"
 	ReasonNotAbsent = "tracked-but-seen-absent"
 )
+
+// ModeSubmodule is the git mode of a submodule.
+const ModeSubmodule = "160000"
 
 const directory = "dir"
 
@@ -66,71 +69,82 @@ func (ix index) mode(p string) string {
 }
 
 // Diff returns the observations that may differ between base, where they were
-// recorded, and head. An empty result means every input is proven unchanged.
+// made, and head. An empty result means every input is proven unchanged.
 func Diff(observations []Observation, base, head Tree) []Change {
 	b, h := newIndex(base), newIndex(head)
 	var changes []Change
 	for _, o := range observations {
-		if reason := compare(o, b, h); reason != "" {
+		if isGitMetadata(o) {
+			continue
+		}
+		var reason string
+		switch was, is := b.state(o), h.state(o); {
+		case o.Kind != KindContent && o.Kind != KindExists && o.Kind != KindListing && o.Kind != KindAbsent:
+			reason = ReasonUnknown
+		case was == "" && o.Kind == KindAbsent:
+			reason = ReasonNotAbsent
+		case was == "":
+			reason = ReasonUntracked
+		case was != is:
+			reason = ReasonDifferent
+		}
+		if reason != "" {
 			changes = append(changes, Change{Path: o.Path, Kind: o.Kind, Reason: reason})
 		}
 	}
 	return changes
 }
 
-func compare(o Observation, base, head index) string {
-	inGitDir := o.Path == ".git" || strings.HasPrefix(o.Path, ".git/")
-	if inGitDir && (o.Kind == KindExists || o.Kind == KindAbsent) {
-		return "" // the git directory is part of any checkout
-	}
-	was, is := base.mode(o.Path), head.mode(o.Path)
-	switch o.Kind {
-	case KindAbsent:
-		switch {
-		case was != "":
-			return ReasonNotAbsent
-		case is != "" || reroutedAbove(o.Path, base, head):
-			return ReasonCreated
+// isGitMetadata reports a lookup of the git directory, which is part of any
+// checkout and tracked by no commit.
+func isGitMetadata(o Observation) bool {
+	inside := o.Path == ".git" || strings.HasPrefix(o.Path, ".git/")
+	return inside && (o.Kind == KindExists || o.Kind == KindAbsent)
+}
+
+// state summarises everything an observation depends on. It is empty when the
+// commit cannot prove it: a path it does not track, or one it tracks although
+// it was seen absent.
+func (ix index) state(o Observation) string {
+	mode := ix.mode(o.Path)
+	switch {
+	case o.Kind == KindAbsent:
+		if mode == "" {
+			return "absent" + ix.reroutes(o.Path)
 		}
-	case KindExists, KindContent, KindListing:
-		switch {
-		case was == "":
-			return ReasonUntracked
-		case was != is:
-			return ReasonType
-		case o.Kind == KindContent && was != directory && base.tree[o.Path].Hash != head.tree[o.Path].Hash:
-			return ReasonContent
+	case mode == "":
+	case mode == directory && (o.Kind == KindExists || o.Kind == KindContent):
+		return mode
+	case o.Kind == KindExists:
 		// A stat shows the size, so a test on it can change the outcome.
-		case o.Kind == KindExists && base.tree[o.Path].Size != head.tree[o.Path].Size:
-			return ReasonContent
-		case o.Kind == KindListing && (base.tree[o.Path].Hash != head.tree[o.Path].Hash || !sameChildren(base.children[o.Path], head.children[o.Path])):
-			return ReasonListing
-		}
-	default:
-		return ReasonUnknown
+		return mode + " size:" + ix.tree[o.Path].Size
+	case o.Kind == KindContent:
+		return mode + ":" + ix.tree[o.Path].Hash
+	case o.Kind == KindListing:
+		// The hash is that of a submodule, which has no children here.
+		return listing(mode+" "+ix.tree[o.Path].Hash, ix.children[o.Path])
 	}
 	return ""
 }
 
-// reroutedAbove reports an ancestor of p that is a link or submodule in head
-// and was not the same one in base, so looking p up may now find something.
-func reroutedAbove(p string, base, head index) bool {
+// reroutes describes the links and submodules above p. A new or changed one can
+// make looking p up find something.
+func (ix index) reroutes(p string) string {
+	var s strings.Builder
 	for d := path.Dir(p); d != "."; d = path.Dir(d) {
-		if e, ok := head.tree[d]; ok && e != base.tree[d] {
-			return true
+		if e, ok := ix.tree[d]; ok {
+			s.WriteString(" " + d + " " + e.Mode + " " + e.Hash)
 		}
 	}
-	return false
+	return s.String()
 }
 
-func sameChildren(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
+func listing(mode string, children map[string]string) string {
+	names := make([]string, 0, len(children))
+	for name, m := range children {
+		names = append(names, m+" "+name)
 	}
-	for name, mode := range a {
-		if b[name] != mode {
-			return false
-		}
-	}
-	return true
+	slices.Sort(names)
+	sum := sha256.Sum256([]byte(strings.Join(names, "\x00")))
+	return mode + " list:" + hex.EncodeToString(sum[:])
 }

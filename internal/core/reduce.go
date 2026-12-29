@@ -19,13 +19,15 @@ type FileSystem interface {
 // Trace is the reduced result of a traced command.
 type Trace struct {
 	Observations []Observation
+	Produced     []string // paths the run created, renamed or removed
 	Issues       []Issue
 }
 
 type reducer struct {
 	root   string
 	fs     FileSystem
-	owned  map[string]bool // paths whose state the run itself produced
+	owned  map[string]bool   // paths whose state the run itself produced
+	moved  map[string]string // both names of a rename -> the path it moved
 	seen   map[Observation]bool
 	issues map[Issue]bool
 
@@ -40,7 +42,7 @@ type reducer struct {
 func Reduce(events []Event, root string, fs FileSystem) Trace {
 	r := &reducer{
 		root: root, fs: fs,
-		owned: map[string]bool{}, seen: map[Observation]bool{}, issues: map[Issue]bool{},
+		owned: map[string]bool{}, moved: map[string]string{}, seen: map[Observation]bool{}, issues: map[Issue]bool{},
 		boundSockets: map[string]bool{}, ownedPorts: map[uint16]bool{}, ownedUnix: map[string]bool{},
 	}
 	for _, e := range events {
@@ -99,7 +101,8 @@ func (r *reducer) rename(e Event) {
 	if !r.isOwned(from) {
 		r.observe(from, KindContent)
 		// SAFETY: reads below a renamed directory would be lost, so anything not
-		// proven to be a file once the run is over counts as one.
+		// proven to be a file, or looked into afterwards, counts as one.
+		r.moved[from], r.moved[to] = e.Path, e.Path
 		if !r.fs.IsFile(to) {
 			r.issues[Issue{Code: IssueRenamedDir, Detail: e.Path}] = true
 		}
@@ -121,18 +124,25 @@ func (r *reducer) isOwned(p string) bool {
 }
 
 func (r *reducer) observe(p string, kind Kind) {
+	for name, source := range r.moved {
+		if strings.HasPrefix(p, name+"/") {
+			r.issues[Issue{Code: IssueRenamedDir, Detail: source}] = true
+		}
+	}
 	if r.isOwned(p) {
 		return
 	}
-	rel := "."
-	if p != r.root {
-		var inside bool
-		rel, inside = strings.CutPrefix(p, strings.TrimSuffix(r.root, "/")+"/")
-		if !inside {
-			return
-		}
+	if rel, inside := r.relative(p); inside {
+		r.seen[Observation{Path: rel, Kind: kind}] = true
 	}
-	r.seen[Observation{Path: rel, Kind: kind}] = true
+}
+
+// relative returns p relative to the work tree, when it is inside it.
+func (r *reducer) relative(p string) (string, bool) {
+	if p == r.root {
+		return ".", true
+	}
+	return strings.CutPrefix(p, strings.TrimSuffix(r.root, "/")+"/")
 }
 
 // resolve follows symbolic links the way the kernel does, recording each link
@@ -213,6 +223,12 @@ func (r *reducer) connect(e Event) {
 
 func (r *reducer) result() Trace {
 	var t Trace
+	for p := range r.owned {
+		if rel, inside := r.relative(p); inside {
+			t.Produced = append(t.Produced, rel)
+		}
+	}
+	slices.Sort(t.Produced)
 	for o := range r.seen {
 		t.Observations = append(t.Observations, o)
 	}

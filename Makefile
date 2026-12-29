@@ -44,5 +44,7 @@ fixtures:
 		git -c user.name=fixture -c user.email=fixture@invalid commit -qm fixture ) || exit 1; \
 	done && echo "$$dir"
 
-test-soundness:
-	@echo "make test-soundness: not implemented until M2" >&2; exit 1
+# Every safety rule, on the rules, the parser, the commands and the built binary.
+test-soundness: build
+	go test -count=1 ./internal/...
+	go test -count=1 -tags e2e ./e2e

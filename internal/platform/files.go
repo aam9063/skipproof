@@ -34,3 +34,37 @@ func (System) Write(path string, data []byte) error {
 	}
 	return nil
 }
+
+// ReadFile returns the content of a file.
+func (System) ReadFile(path string) ([]byte, error) {
+	//nolint:gosec // Every path is one the user or the configuration named.
+	return os.ReadFile(path)
+}
+
+// Documents lists the observation documents of a directory, oldest first.
+func (System) Documents(dir string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", dir, err)
+	}
+	return paths, nil
+}
+
+// Remove deletes one file.
+func (System) Remove(path string) error { return os.Remove(path) }
+
+// Append adds text to the end of a file, creating it.
+func (System) Append(path, text string) (err error) {
+	//nolint:gosec // The path is the output file the workflow provides.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer func() {
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	_, err = f.WriteString(text)
+	return err
+}

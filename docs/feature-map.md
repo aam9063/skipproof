@@ -4,7 +4,7 @@ Maps a report to a command, a code location and a way to reproduce it. Update it
 in the same PR that adds, renames or removes a command, flag, output field or
 Action input.
 
-Only `doctor` and `trace` exist today. Entries marked *planned* describe the contract in
+`doctor`, `trace`, `record`, `decide` and `explain` exist today. Entries marked *planned* describe the contract in
 `BRIEF.md`; their code does not exist yet.
 
 ## Doctor
@@ -31,25 +31,33 @@ Only `doctor` and `trace` exist today. Entries marked *planned* describe the con
 - Fixtures and tests: `testdata/repos/`, `make fixtures`, `e2e/trace_test.go`
 - Known pitfalls: a command that leaves background processes keeps `strace` waiting; a shebang interpreter is opened by the kernel and not observed; setuid programs (`sudo`) lose privileges; `io_uring` is refused so programs fall back to traced calls
 
-## Record (planned, M2)
+## Record
 
-- What it is: turns the observations of a green job into a record with input hashes
-- How to reach it: `skipproof record`
-- Code location: `internal/features/record/`
+- What it is: turns the observations of a green job into a record with the state of each input
+- How to reach it: `skipproof record --job <id> [--in <dir>] [--records <dir>] [--json]`, after `trace`, on the default branch
+- Exit codes: 0 recorded, 1 not recorded (job failed, other branch, job not configured), 2 usage, 3 internal
+- Output: `<records>/<job>.json`, default `.skipproof/records`. A record with `issues` replaces an older one and never skips
+- Code location: `internal/features/record/`, `internal/core/record.go`
+- Fixtures and tests: `internal/core/decide_test.go`, `e2e/soundness_test.go`
+- Known pitfalls: a failed step removes the old record; declared variables must be the same in every step and in the record step
 
-## Decide (planned, M2)
+## Decide
 
-- What it is: says whether each job can be skipped, and why
-- How to reach it: `skipproof decide --base <sha> --head <sha> [--json]`
+- What it is: says whether each configured job can be skipped, and why
+- How to reach it: `skipproof decide [--head <sha>] [--base <sha>] [--records <dir>] [--json] [--github-output <file>]`
 - Exit codes: 0 decided, 2 usage error, 3 internal error (callers must treat it as run)
-- Code location: `internal/features/decide/`
-- Known pitfalls: evaluate the merge commit on `pull_request` events, not the branch head
+- Output: `jobs[].decision|would_skip|reason|path`; `--github-output` appends `skip=["job"]`, empty in shadow mode
+- Configuration: `.skipproof.json` in the evaluated commit: `schema_version`, `default_branch`, `mode`, `record_ttl_days`, `sample_percent`, `jobs.<id>.traced_steps|env|dependencies`
+- Code location: `internal/features/decide/`, `internal/core/decide.go`, `internal/core/snapshot.go`
+- Fixtures and tests: `e2e/soundness_test.go`, `make test-soundness`
+- Known pitfalls: evaluate the merge commit on `pull_request` events; outside `pull_request` and `merge_group` nothing is skipped in CI
 
-## Explain (planned, M2)
+## Explain
 
-- What it is: shows why a job runs or is skipped and which files trigger it
-- How to reach it: `skipproof explain <job>`
+- What it is: shows why a job runs or is skipped and which recorded inputs changed
+- How to reach it: `skipproof explain <job> [--head <sha>] [--records <dir>] [--json]`
 - Code location: `internal/features/explain/`
+- Known pitfalls: run it with the same environment as `decide`, or the reason differs
 
 ## Backtest (planned, M3)
 
@@ -61,4 +69,4 @@ Only `doctor` and `trace` exist today. Entries marked *planned* describe the con
 
 - What it is: runs `decide` before the other jobs, in `shadow` or `enforce` mode
 - Code location: `action.yml`
-- Known pitfalls: a job that only declares `needs: skipproof` is skipped, and reported as Success, when `skipproof` fails. Gate with `!cancelled() && ... != 'skip'`
+- Known pitfalls: a job that only declares `needs: skipproof` is skipped, and reported as Success, when `skipproof` fails. Gate with `!cancelled() && !contains(needs.skipproof.outputs.skip, '"job"')`

@@ -23,3 +23,10 @@ All three are above the 30 % budget. Findings:
 
 The fixtures are tiny, so these percentages do not predict real suites. Tracing
 runs only on the default branch. Measure real repositories in M3.
+
+## decide
+
+Budget: under 2 s on 50,000 files, excluding checkout. Measured 2026-12-29 on
+the same container: 237 ms end to end (`go test -tags e2e -run LargeRepository -v ./e2e`),
+of which the comparison itself is 15 ms with 5,000 recorded inputs
+(`go test -run '^$' -bench Changed50k ./internal/core`).
