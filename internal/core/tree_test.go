@@ -21,6 +21,7 @@ func TestDiff(t *testing.T) {
 	}{
 		{"same content", Observation{"a", KindContent}, base, false},
 		{"edited content", Observation{"a", KindContent}, with(func(t Tree) { t["a"] = file("9") }), true},
+		{"exists sees size", Observation{"a", KindExists}, with(func(t Tree) { t["a"] = Entry{Mode: "100644", Hash: "2", Size: "9"} }), true},
 		{"mode change", Observation{"a", KindContent}, with(func(t Tree) { t["a"] = Entry{Mode: "100755", Hash: "1"} }), true},
 		{"deleted content", Observation{"a", KindContent}, with(func(t Tree) { delete(t, "a") }), true},
 		{"exists ignores content", Observation{"a", KindExists}, with(func(t Tree) { t["a"] = file("9") }), false},

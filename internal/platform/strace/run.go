@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	"github.com/aam9063/skipproof/internal/core"
 )
@@ -33,8 +34,9 @@ func (r Runner) Trace(ctx context.Context, command []string, rawPath string) (ev
 		return nil, 0, fmt.Errorf("create scratch directory: %w", err)
 	}
 	defer func() {
-		if removeErr := os.RemoveAll(scratch); removeErr != nil && err == nil {
-			err = fmt.Errorf("remove scratch directory: %w", removeErr)
+		// A leftover directory must not replace the command's own result.
+		if removeErr := os.RemoveAll(scratch); removeErr != nil && r.Stderr != nil {
+			_, _ = fmt.Fprintf(r.Stderr, "skipproof: remove scratch directory: %v\n", removeErr)
 		}
 	}()
 	if rawPath == "" {
@@ -82,11 +84,31 @@ func (r Runner) Trace(ctx context.Context, command []string, rawPath string) (ev
 		return nil, 0, fmt.Errorf("run strace: %w", err)
 	}
 	events, parseErr := parseFile(rawPath, cwd)
+	// A failure without any successful execve is strace's own: it could not run
+	// the command.
+	if exitCode(cmd.ProcessState) != 0 && !executed(rawPath) {
+		return nil, 0, errors.New("strace could not run the command")
+	}
 	if parseErr != nil {
 		// The command ran, so report its status and mark the trace unusable.
 		events = []core.Event{{Op: core.OpIssue, Issue: core.Issue{Code: core.IssueIncomplete, Detail: parseErr.Error()}}}
 	}
 	return events, exitCode(cmd.ProcessState), nil
+}
+
+// executed reports whether the trace shows a program starting. A log that
+// cannot be read proves nothing, so it counts as started.
+func executed(path string) bool {
+	data, err := os.ReadFile(path) //nolint:gosec // The path is ours or the one the user asked for.
+	if err != nil {
+		return true
+	}
+	for line := range strings.Lines(string(data)) {
+		if strings.Contains(line, "execve") && strings.HasSuffix(strings.TrimSpace(line), "= 0") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseFile(path, cwd string) (events []core.Event, err error) {

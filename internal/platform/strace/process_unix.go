@@ -14,7 +14,7 @@ var forwarded = []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, sys
 // skipproof can be passed on once. Interactive runs keep the terminal's group,
 // which already delivers signals to every process.
 func isolate(cmd *exec.Cmd) {
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+	if isTerminal(os.Stdin) {
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

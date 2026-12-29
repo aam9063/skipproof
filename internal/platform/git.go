@@ -21,7 +21,7 @@ func (System) Root(ctx context.Context) (string, error) {
 // Tree lists the tracked entries of a revision of the repository in dir.
 func (System) Tree(ctx context.Context, dir, revision string) (core.Tree, error) {
 	//nolint:gosec // Arguments are passed as a list and the revision cannot be an option.
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", revision).Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-tree", "-r", "-l", "-z", "--full-tree", "--end-of-options", revision).Output()
 	if err != nil {
 		return nil, fmt.Errorf("git ls-tree %q: %w", revision, err)
 	}
@@ -32,10 +32,10 @@ func (System) Tree(ctx context.Context, dir, revision string) (core.Tree, error)
 		}
 		meta, name, ok := strings.Cut(record, "\t")
 		fields := strings.Fields(meta)
-		if !ok || len(fields) != 3 {
+		if !ok || len(fields) != 4 {
 			return nil, fmt.Errorf("git ls-tree: unexpected record %q", record)
 		}
-		tree[name] = core.Entry{Mode: fields[0], Hash: fields[2]}
+		tree[name] = core.Entry{Mode: fields[0], Hash: fields[2], Size: fields[3]}
 	}
 	return tree, nil
 }

@@ -9,6 +9,7 @@ import (
 type Entry struct {
 	Mode string
 	Hash string
+	Size string // bytes of a file or link, as git reports it
 }
 
 // Tree maps the tracked paths of a commit to their entries. Directories are
@@ -30,6 +31,7 @@ const (
 	ReasonCreated   = "path-created"
 	ReasonUntracked = "untracked-input"
 	ReasonUnknown   = "unknown-kind"
+	ReasonNotAbsent = "tracked-but-seen-absent"
 )
 
 const directory = "dir"
@@ -86,7 +88,7 @@ func compare(o Observation, base, head index) string {
 	case KindAbsent:
 		switch {
 		case was != "":
-			return ReasonUntracked
+			return ReasonNotAbsent
 		case is != "":
 			return ReasonCreated
 		}
@@ -97,6 +99,9 @@ func compare(o Observation, base, head index) string {
 		case was != is:
 			return ReasonType
 		case o.Kind == KindContent && was != directory && base.tree[o.Path].Hash != head.tree[o.Path].Hash:
+			return ReasonContent
+		// A stat shows the size, so a test on it can change the outcome.
+		case o.Kind == KindExists && base.tree[o.Path].Size != head.tree[o.Path].Size:
 			return ReasonContent
 		case o.Kind == KindListing && !sameChildren(base.children[o.Path], head.children[o.Path]):
 			return ReasonListing
