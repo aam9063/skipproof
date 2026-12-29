@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,15 +64,31 @@ func Parse(r io.Reader, cwd string) ([]core.Event, error) {
 		}
 		p.line(l)
 	}
-	for _, unfinished := range p.pending {
-		if name, _, _ := strings.Cut(unfinished, "("); !processOnly[name] && !unreadable(name) {
-			p.issue(core.IssueIncomplete, name+" did not return")
-		}
+	for _, pid := range slices.Sorted(maps.Keys(p.pending)) {
+		p.abandoned(pid, p.pending[pid])
 	}
 	if !rootExited {
 		p.issue(core.IssueIncomplete, "no exit status for the command")
 	}
 	return p.events, nil
+}
+
+// abandoned handles a call that never returned.
+func (p *parser) abandoned(pid int, text string) {
+	name, _, _ := strings.Cut(text, "(")
+	switch {
+	// Timestamps are not an input, whether or not they changed.
+	case processOnly[name] || unreadable(name) || unnamedRead(text) || name == "utimensat":
+	case namedRead.MatchString(text):
+		// The path is known, so counting the lookup is the safe side.
+		if c, ok := parseCall(text + ") = 0"); ok {
+			p.call(pid, c)
+			return
+		}
+		fallthrough
+	default:
+		p.issue(core.IssueIncomplete, name+" did not return")
+	}
 }
 
 func readLines(r io.Reader) ([]line, error) {

@@ -34,6 +34,7 @@ type Dependencies struct {
 // Job is a job that may be skipped.
 type Job struct {
 	TracedSteps  int            `json:"traced_steps"`
+	Check        string         `json:"check"` // job name shown by GitHub, when it differs
 	Env          []string       `json:"env"`
 	Dependencies []Dependencies `json:"dependencies"`
 }

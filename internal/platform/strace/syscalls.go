@@ -2,6 +2,7 @@ package strace
 
 import (
 	"net"
+	"regexp"
 	"strings"
 
 	"github.com/aam9063/skipproof/internal/core"
@@ -23,6 +24,31 @@ var processOnly = map[string]bool{
 func unreadable(name string) bool {
 	return name == "???" || strings.HasPrefix(name, "syscall_0x")
 }
+
+// unnamedRead reports a lookup, open or exec whose path strace saw as an
+// address because the thread died first.
+//
+// SAFETY: only for calls that never returned, so the program learned nothing.
+// Not counting a file an open may have created makes later reads count as
+// inputs, and record checks with git that tracked files did not change.
+func unnamedRead(call string) bool {
+	return unnamedLookup.MatchString(call)
+}
+
+var unnamedLookup = regexp.MustCompile(`^((chdir|stat|lstat|access|readlink|execve)\(|` +
+	`(newfstatat|statx|faccessat|faccessat2|readlinkat)\([^",]*, )0x[0-9a-f]+[^"]*$` +
+	`|^openat\([^",]*, 0x[0-9a-f]+, [^"]*$`)
+
+const readOnlyFlags = `O_RDONLY(\|O_(CLOEXEC|DIRECTORY|NOCTTY|NOFOLLOW|NONBLOCK|LARGEFILE))*`
+
+// namedRead matches a lookup or read-only open whose path is known. It is
+// narrower than unnamedLookup: a known path that could be written or executed
+// stays flagged.
+var namedRead = regexp.MustCompile(`^((stat|lstat|access|readlink)\(` +
+	`|(newfstatat|statx|faccessat|faccessat2|readlinkat)\([^",]*, )` + quotedPath +
+	`|^openat\([^",]*, ` + quotedPath + `, ` + readOnlyFlags + `$`)
+
+const quotedPath = `"([^"\\]|\\.)*"`
 
 // cwdRelative is the sentinel for calls whose path is relative to the working directory.
 const cwdRelative = -1
