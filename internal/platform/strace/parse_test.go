@@ -167,9 +167,18 @@ func TestParse(t *testing.T) {
 		{"an unreturned open that could write stays flagged",
 			[]string{`11 openat(AT_FDCWD</w>, 0x3e99, O_WRONLY|O_CREAT|O_TRUNC <unfinished ...>`, `11 +++ exited with 0 +++`},
 			[]string{"issue incomplete-trace"}},
+		{"an unreturned lookup with no path tells the program nothing",
+			[]string{`11 newfstatat(AT_FDCWD</w>, 0xcc16963f306,  <unfinished ...>`, `12 chdir(0x94dd9e44240 <unfinished ...>`, `11 +++ exited with 0 +++`}, nil},
+		{"a thread may die before it execs anything",
+			[]string{`11 execve(0x310a52db8c00, 0x310a52a900c0, 0x310a52e8e008 <unfinished ...>`, `11 +++ exited with 0 +++`}, nil},
+		{"an unreturned removal stays flagged",
+			[]string{`11 unlinkat(AT_FDCWD</w>, 0x3e99, 0 <unfinished ...>`, `11 +++ exited with 0 +++`}, []string{"issue incomplete-trace"}},
+		{"an unreturned read of a known path still counts as read",
+			[]string{`10 openat(AT_FDCWD</w>, "a.go", O_RDONLY|O_CLOEXEC <unfinished ...>`, `10 +++ exited with 0 +++`},
+			[]string{"read /w/a.go"}},
 		{"garbage fails closed", []string{`10 what is this`}, []string{"issue unparsed-trace"}},
 		{"relative path from an unknown process", []string{`10 access("/z", F_OK) = 0`, `99 access("a", F_OK) = 0`}, []string{"stat /z", "issue unparsed-trace"}},
-		{"file call that never returned", []string{`10 openat(AT_FDCWD</w>, "a", O_RDONLY <unfinished ...>`}, []string{"issue incomplete-trace"}},
+		{"file call that never returned", []string{`10 openat(AT_FDCWD</w>, "a", O_WRONLY|O_CREAT <unfinished ...>`}, []string{"issue incomplete-trace"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

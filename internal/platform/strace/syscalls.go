@@ -25,15 +25,22 @@ func unreadable(name string) bool {
 	return name == "???" || strings.HasPrefix(name, "syscall_0x")
 }
 
-// unnamedRead reports a read-only open whose path strace only saw as an
-// address, because the thread died first.
+// unnamedRead reports a lookup or an exec whose path strace saw as an address
+// because the thread died before doing anything with it.
 //
-// SAFETY: like unreadable, only for calls that never returned.
+// SAFETY: like unreadable, only for calls that never returned. An open that
+// could create or truncate is not one.
 func unnamedRead(call string) bool {
-	return unnamedOpen.MatchString(call)
+	return unnamedLookup.MatchString(call)
 }
 
-var unnamedOpen = regexp.MustCompile(`^openat\([^"]*, 0x[0-9a-f]+, O_RDONLY(\|O_(CLOEXEC|DIRECTORY|NOCTTY|NOFOLLOW|NONBLOCK|LARGEFILE))*$`)
+var unnamedLookup = regexp.MustCompile(`^((chdir|stat|lstat|access|readlink|execve)\(|` +
+	`(newfstatat|statx|faccessat|faccessat2|readlinkat)\([^",]*, )0x[0-9a-f]+[^"]*$` +
+	`|^openat\([^",]*, 0x[0-9a-f]+, ` + readOnlyFlags + `$`)
+
+const readOnlyFlags = `O_RDONLY(\|O_(CLOEXEC|DIRECTORY|NOCTTY|NOFOLLOW|NONBLOCK|LARGEFILE))*`
+
+var namedReadOpen = regexp.MustCompile(`^openat\([^",]*, "([^"\\]|\\.)*", ` + readOnlyFlags + `$`)
 
 // cwdRelative is the sentinel for calls whose path is relative to the working directory.
 const cwdRelative = -1
