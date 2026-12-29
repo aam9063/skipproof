@@ -1,0 +1,12 @@
+/bin/
+/dist/
+*.test
+*.out
+*.prof
+coverage.*
+.env
+.env.*
+*.pem
+*.key
+.skipproof/
+.claude/settings.local.json
