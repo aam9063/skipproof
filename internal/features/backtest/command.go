@@ -324,13 +324,14 @@ func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.Wor
 	return converted, nil
 }
 
-// baseFailures marks the jobs whose last attempt on the merge base failed, in
-// the workflows that the pull request ran.
+// baseFailures marks the jobs that failed on the merge base and never passed
+// there, in the workflows that the pull request ran.
 func (r *replayer) baseFailures(ctx context.Context, base string, workflows, failed map[string]bool) error {
 	runs, err := r.source.Runs(ctx, base)
 	if err != nil {
 		return fmt.Errorf("base runs: %w", err)
 	}
+	passed := map[string]bool{}
 	for _, run := range runs {
 		if !run.Done || !workflows[run.Workflow] {
 			continue
@@ -339,17 +340,18 @@ func (r *replayer) baseFailures(ctx context.Context, base string, workflows, fai
 		if err != nil {
 			return fmt.Errorf("base jobs: %w", err)
 		}
-		last := map[string]Job{}
 		for _, j := range jobs {
-			if j.Attempt >= last[j.Name].Attempt {
-				last[j.Name] = j
+			id := core.JobRun{Workflow: run.Workflow, Name: j.Name}.ID()
+			switch {
+			case j.Conclusion == "success":
+				passed[id] = true
+			case core.Failed(j.Conclusion):
+				failed[id] = true
 			}
 		}
-		for name, j := range last {
-			if core.Failed(j.Conclusion) {
-				failed[core.JobRun{Workflow: run.Workflow, Name: name}.ID()] = true
-			}
-		}
+	}
+	for id := range passed {
+		delete(failed, id)
 	}
 	return nil
 }

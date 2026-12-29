@@ -285,3 +285,29 @@ func TestAWorkflowThatSkippedItselfKeepsThePullRequest(t *testing.T) {
 		t.Errorf("exit %d, %d pull requests, %s", code, len(r.Pulls), errOut)
 	}
 }
+
+type baseHistory struct {
+	history
+	conclusions []string
+}
+
+func (baseHistory) Runs(context.Context, string) ([]CIRun, error) {
+	return []CIRun{{ID: 1, Workflow: "ci.yml", Done: true}, {ID: 2, Workflow: "other.yml", Done: true}}, nil
+}
+
+func (b baseHistory) Jobs(context.Context, CIRun) (jobs []Job, err error) {
+	for i, c := range b.conclusions {
+		jobs = append(jobs, Job{Name: "unit", Conclusion: c, Attempt: i + 1})
+	}
+	return jobs, nil
+}
+
+func TestOnlyAJobThatNeverPassedIsFailingOnTheBase(t *testing.T) {
+	for want, conclusions := range map[int][]string{1: {"failure"}, 0: {"failure", "success"}} {
+		r := replayer{source: baseHistory{conclusions: conclusions}}
+		failed := map[string]bool{}
+		if err := r.baseFailures(context.Background(), "base", map[string]bool{"ci.yml": true}, failed); err != nil || len(failed) != want {
+			t.Errorf("%v: %v %v", conclusions, failed, err)
+		}
+	}
+}

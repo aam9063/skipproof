@@ -65,7 +65,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return explain.Run(ctx, args, deps, stdout, stderr)
 	case "backtest":
 		open := func(ctx context.Context, repository, cacheDir string, refresh bool) (backtest.Source, error) {
-			return github.New(os.Getenv("GITHUB_API_URL"), repository, system.GitHubToken(ctx), cacheDir, refresh, stderr)
+			api := os.Getenv("GITHUB_API_URL")
+			return github.New(api, repository, system.GitHubToken(ctx, api), cacheDir, refresh, stderr)
 		}
 		deps := backtest.Deps{Workspace: system, Now: time.Now(), Open: open}
 		return backtest.Run(ctx, args, deps, stdout, stderr)

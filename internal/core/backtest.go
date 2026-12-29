@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -143,8 +144,32 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 			result.SimMinutes += wholeMinutes(decide)
 		}
 	}
+	result.MissedChecks = append(result.MissedChecks, missedInReruns(pr, skips)...)
 	slices.Sort(result.Skipped)
 	return result
+}
+
+// missedInReruns finds failures of jobs that no counted run lists by that name:
+// a skipped matrix or called workflow only expands in the run that does it.
+func missedInReruns(pr PullRequest, skips map[string]bool) []Missed {
+	counted := map[string]bool{}
+	for _, run := range pr.Runs {
+		for _, j := range run.Jobs {
+			counted[j.ID()] = true
+		}
+	}
+	_, attempts := firstAttempts(pr.Reruns)
+	var missed []Missed
+	for _, id := range slices.Sorted(maps.Keys(attempts)) {
+		j := attempts[id][0]
+		if counted[id] || j.Gate == "" || !skips[j.Gate] {
+			continue
+		}
+		if class := classify(attempts[id], pr.FailedBase[id]); class != "" {
+			missed = append(missed, Missed{PR: pr.Number, Job: j.Name, Class: class})
+		}
+	}
+	return missed
 }
 
 // firstAttempts keeps the first attempt of each job, which is what the pull

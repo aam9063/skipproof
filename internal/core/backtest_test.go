@@ -149,3 +149,15 @@ func TestLaterRunsCountOnlyForTheSameWorkflow(t *testing.T) {
 		t.Errorf("two workflows: %+v", got)
 	}
 }
+
+func TestAMatrixThatOnlyExpandedLaterStillCounts(t *testing.T) {
+	collapsed := job("tests", 0, 0)
+	collapsed.Conclusion = "skipped"
+	expanded := job("tests", 5, 6)
+	expanded.Name, expanded.Conclusion = "tests (1)", "failure"
+	pr := PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{collapsed}}}, Reruns: []JobRun{expanded}}
+	got := SimulatePull(pr, map[string]bool{"tests": true}, 0).MissedChecks
+	if !slices.Equal(got, []Missed{{0, "tests (1)", MissedUnexplained}}) {
+		t.Errorf("missed %v", got)
+	}
+}

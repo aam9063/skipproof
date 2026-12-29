@@ -41,7 +41,9 @@ var unnamedLookup = regexp.MustCompile(`^((chdir|stat|lstat|access|readlink|exec
 
 const readOnlyFlags = `O_RDONLY(\|O_(CLOEXEC|DIRECTORY|NOCTTY|NOFOLLOW|NONBLOCK|LARGEFILE))*`
 
-// namedRead matches the same calls when the path is known.
+// namedRead matches a lookup or read-only open whose path is known. It is
+// narrower than unnamedLookup: a known path that could be written or executed
+// stays flagged.
 var namedRead = regexp.MustCompile(`^((stat|lstat|access|readlink)\(` +
 	`|(newfstatat|statx|faccessat|faccessat2|readlinkat)\([^",]*, )` + quotedPath +
 	`|^openat\([^",]*, ` + quotedPath + `, ` + readOnlyFlags + `$`)

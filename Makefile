@@ -16,6 +16,7 @@ typecheck:
 
 lint:
 	# Not ".": walking .git would make the record of this check unusable.
+	# Add new top-level directories of Go code here.
 	test -z "$$(gofmt -l cmd internal e2e testdata)"
 	$(GOLANGCI) run ./...
 
