@@ -26,3 +26,4 @@ Size: large. Branch: `feat/m4-action`.
 - **L4** 2026-12-29. No release exists, so the action builds skipproof from the source of the pinned commit instead of downloading a binary.
 - **L5** 2026-12-29. `fetch`, `decide --summary` and `action.yml` written; actionlint and zizmor pass. In this repository only `check` is gated.
 - **L6** 2026-12-29. RDD lineage review-9e4c3db005bfe7be approved and acknowledged. Fixed afterwards: a failed fetch wrote some records, an unknown command passed, a failed upload failed the job.
+- **L7** 2026-12-29. On the push to `dev` (run 52626705628) `check` was traced and recorded, 254 inputs, and `publish records` uploaded `skipproof-records`.
