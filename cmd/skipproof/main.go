@@ -13,6 +13,7 @@ import (
 	"github.com/aam9063/skipproof/internal/features/decide"
 	"github.com/aam9063/skipproof/internal/features/doctor"
 	"github.com/aam9063/skipproof/internal/features/explain"
+	"github.com/aam9063/skipproof/internal/features/fetch"
 	"github.com/aam9063/skipproof/internal/features/record"
 	"github.com/aam9063/skipproof/internal/features/trace"
 	"github.com/aam9063/skipproof/internal/platform"
@@ -29,6 +30,7 @@ commands:
   decide    say which jobs can be skipped
   explain   say why a job runs or is skipped
   backtest  replay past pull requests
+  fetch     download the records the default branch published
 `
 
 func main() {
@@ -63,6 +65,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "explain":
 		deps := explain.Deps{Workspace: system, Env: os.LookupEnv, Now: time.Now()}
 		return explain.Run(ctx, args, deps, stdout, stderr)
+	case "fetch":
+		open := func(ctx context.Context, repository string) (fetch.Source, error) {
+			api := os.Getenv("GITHUB_API_URL")
+			client, err := github.New(api, repository, system.GitHubToken(ctx, api), "", false, stderr)
+			return github.Published{Client: client}, err
+		}
+		deps := fetch.Deps{Workspace: system, Env: os.LookupEnv, Open: open}
+		return fetch.Command(ctx, args, deps, stdout, stderr)
 	case "backtest":
 		open := func(ctx context.Context, repository, cacheDir string, refresh bool) (backtest.Source, error) {
 			api := os.Getenv("GITHUB_API_URL")

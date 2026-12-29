@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "default_branch": "dev",
+  "mode": "shadow",
+  "jobs": {
+    "check": {}
+  }
+}

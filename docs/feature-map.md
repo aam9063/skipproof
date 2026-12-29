@@ -44,7 +44,7 @@ Action input.
 ## Decide
 
 - What it is: says whether each configured job can be skipped, and why
-- How to reach it: `skipproof decide [--head <sha>] [--base <sha>] [--records <dir>] [--json] [--github-output <file>]`
+- How to reach it: `skipproof decide [--head <sha>] [--base <sha>] [--records <dir>] [--json] [--github-output <file>] [--summary <file>]`
 - Exit codes: 0 decided, 2 usage error, 3 internal error (callers must treat it as run)
 - Output: `jobs[].decision|would_skip|reason|path`; `--github-output` appends `skip=["job"]`, empty in shadow mode
 - Configuration: `.skipproof.json` in the evaluated commit: `schema_version`, `default_branch`, `mode`, `record_ttl_days`, `sample_percent`, `jobs.<id>.traced_steps|env|dependencies`
@@ -73,8 +73,24 @@ Action input.
 - What one pull request lacks (404, 422, oversized tree, no merge base, unreadable workflow, a job name that cannot be matched in a workflow that uses `needs`, unfinished or no `pull_request` jobs) leaves it out; any other API failure ends without a report. Run listings are never cached, jobs only once their run finished
 - Known pitfalls: a tool that walks the whole tree (`gofmt -l .`) reads `.git` and makes a record non-reusable; so does Go's VCS stamping, avoided with `GOFLAGS=-buildvcs=false`
 
-## GitHub Action (planned, M4)
+## Fetch
 
-- What it is: runs `decide` before the other jobs, in `shadow` or `enforce` mode
+- What it is: downloads the records that the default branch published
+- How to reach it: `skipproof fetch --out <dir> [--repo owner/name] [--workflow ci.yml]` (defaults from `GITHUB_REPOSITORY` and `GITHUB_WORKFLOW_REF`)
+- Exit codes: 0 done, including no records yet; 2 usage error; 3 API, configuration or record failure (every job must run)
+- Code location: `internal/features/fetch/`, `internal/platform/github/records.go`
+- External systems: GitHub Actions artifacts (`actions: read`)
+- Known pitfalls: only `push`, `schedule` and `workflow_dispatch` runs of the default branch of this repository are trusted; records older than the artifact retention (8 days) are gone
+
+## GitHub Action
+
+- What it is: `action.yml`, with `command: setup|decide|record|save`. `decide` writes the job summary and one pull request comment and outputs `skip`
+- How to reach it: see `.github/workflows/ci.yml`, which runs it on this repository in `shadow`
 - Code location: `action.yml`
-- Known pitfalls: a job that only declares `needs: skipproof` is skipped, and reported as Success, when `skipproof` fails. Gate with `!cancelled() && !contains(needs.skipproof.outputs.skip, '"job"')`
+- Known pitfalls:
+  - gate with `!cancelled() && !contains(needs.skipproof.outputs.skip, '"job"')`; a job that only declares `needs: skipproof` is skipped, and reported as Success, when `skipproof` fails
+  - trace every step of a gated job that does work, or its record misses inputs; set `traced_steps` when there are several
+  - do not gate matrix jobs: one instance's record says nothing about the others
+  - the `skipproof` job needs the same values of the declared `env` variables as the job it decides on
+  - a build or strace installation failure in `setup` fails the job: retry it
+  - the action builds from source with the runner's Go, as no release exists

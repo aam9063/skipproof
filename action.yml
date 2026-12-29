@@ -1,0 +1,145 @@
+name: skipproof
+description: Skip the CI jobs whose recorded inputs did not change. Shadow mode by default.
+
+inputs:
+  command:
+    description: "setup (install before tracing), decide, record or save"
+    required: true
+  job:
+    description: Job identifier in .skipproof.json, for record
+    default: ""
+  comment:
+    description: Keep a comment on the pull request up to date, for decide
+    default: "true"
+  token:
+    description: Token to read published records (actions read) and comment (pull-requests write)
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: JSON list of the jobs to skip; empty in shadow mode and whenever in doubt
+    value: ${{ steps.decide.outputs.skip }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the command
+      if: ${{ !contains(fromJSON('["setup","decide","record","save"]'), inputs.command) }}
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+      run: |
+        echo "::error::unknown skipproof command: $COMMAND"
+        exit 1
+
+    - name: Build skipproof
+      shell: bash
+      # The path written is fixed, and the later steps of the job need it.
+      run: | # zizmor: ignore[github-env]
+        set -euo pipefail
+        bin="$RUNNER_TEMP/skipproof-bin"
+        if [ ! -x "$bin/skipproof" ]; then
+          # A cache of its own: a warm one would hide reads from the traced steps.
+          cd "$GITHUB_ACTION_PATH"
+          CGO_ENABLED=0 GOTOOLCHAIN=auto GOFLAGS=-buildvcs=false GOCACHE="$RUNNER_TEMP/skipproof-gocache" \
+            go build -trimpath -o "$bin/skipproof" ./cmd/skipproof
+        fi
+        echo "$bin" >> "$GITHUB_PATH"
+
+    - name: Install strace
+      if: inputs.command == 'setup'
+      shell: bash
+      run: command -v strace >/dev/null || { sudo apt-get update && sudo apt-get install -y strace; }
+
+    - name: Decide
+      id: decide
+      if: inputs.command == 'decide'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        # A failure leaves the output empty, and every job runs.
+        set -uo pipefail
+        bin="$RUNNER_TEMP/skipproof-bin"
+        records="$RUNNER_TEMP/skipproof-records"
+        if ! "$bin/skipproof" fetch --out "$records"; then
+          echo "::warning::skipproof could not read the published records"
+          records="$RUNNER_TEMP/skipproof-no-records"
+        fi
+        "$bin/skipproof" decide --records "$records" --github-output "$GITHUB_OUTPUT" \
+          --summary "$RUNNER_TEMP/skipproof-summary.md" || echo "::warning::skipproof could not decide; every job runs"
+        if [ -f "$RUNNER_TEMP/skipproof-summary.md" ]; then
+          cat "$RUNNER_TEMP/skipproof-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Comment on the pull request
+      if: inputs.command == 'decide' && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PULL: ${{ github.event.pull_request.number }}
+      run: |
+        set -uo pipefail
+        summary="$RUNNER_TEMP/skipproof-summary.md"
+        [ -f "$summary" ] || exit 0
+        body="$RUNNER_TEMP/skipproof-comment.md"
+        { echo '<!-- skipproof -->'; cat "$summary"; } > "$body"
+        comment() {
+          local id
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PULL/comments?per_page=100" \
+            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- skipproof -->"))) | .id' | head -n 1) || return 1
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F "body=@$body" >/dev/null
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PULL/comments" -F "body=@$body" >/dev/null
+          fi
+        }
+        comment || echo "::notice::skipproof could not comment; is pull-requests write granted? The token of a fork is read only"
+
+    - name: Record
+      if: inputs.command == 'record'
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: |
+        "$RUNNER_TEMP/skipproof-bin/skipproof" record --job "$JOB" --records "$RUNNER_TEMP/skipproof-records" \
+          || echo "::notice::skipproof did not record this job"
+
+    - name: Publish the record of this job
+      if: inputs.command == 'record'
+      # Losing a record only means the job runs next time.
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: skipproof-record-${{ inputs.job }}
+        path: ${{ runner.temp }}/skipproof-records/${{ inputs.job }}.json
+        if-no-files-found: ignore
+        retention-days: 8
+        overwrite: true
+
+    - name: Read the previous records
+      if: inputs.command == 'save'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        "$RUNNER_TEMP/skipproof-bin/skipproof" fetch --out "$RUNNER_TEMP/skipproof-records" \
+          || echo "::warning::skipproof could not read the previous records"
+
+    - name: Collect the records of this run
+      if: inputs.command == 'save'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: skipproof-record-*
+        path: ${{ runner.temp }}/skipproof-records
+        merge-multiple: true
+
+    - name: Publish all records
+      if: inputs.command == 'save'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: skipproof-records
+        path: ${{ runner.temp }}/skipproof-records
+        if-no-files-found: ignore
+        retention-days: 8
+        overwrite: true

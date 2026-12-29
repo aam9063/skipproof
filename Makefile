@@ -37,7 +37,7 @@ tools:
 
 lint-workflows:
 	actionlint
-	zizmor $(ZIZMOR_FLAGS) .github/workflows
+	zizmor $(ZIZMOR_FLAGS) .github/workflows action.yml
 
 # Copies each fixture into its own git repository under a new temporary directory.
 fixtures:
