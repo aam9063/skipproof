@@ -1,0 +1,43 @@
+version: "2"
+run:
+  build-tags: [e2e]
+linters:
+  default: standard
+  enable: [depguard, forbidigo, gosec]
+  settings:
+    errcheck:
+      check-blank: false
+    depguard:
+      rules:
+        core:
+          files: ["**/internal/core/**"]
+          deny:
+            - {pkg: "os", desc: "core is pure"}
+            - {pkg: "net$", desc: "core is pure"}
+            - {pkg: "net/http", desc: "core is pure"}
+            - {pkg: "github.com/aam9063/skipproof/internal/features", desc: "core imports neither features nor platform"}
+            - {pkg: "github.com/aam9063/skipproof/internal/platform", desc: "core imports neither features nor platform"}
+        processes-and-network:
+          files: ["$all", "!**/internal/platform/**", "!**/e2e/**", "!**/internal/archtest/**"]
+          deny:
+            - {pkg: "os/exec", desc: "only internal/platform runs processes"}
+            - {pkg: "net$", desc: "only internal/platform calls the network"}
+            - {pkg: "net/http", desc: "only internal/platform calls the network"}
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^panic$'
+          msg: "no panic outside main and tests"
+        - pattern: '^time\.(Now|Since|Until)$'
+          msg: "core takes time as an argument"
+  exclusions:
+    rules:
+      - path: '(_test\.go|^cmd/)'
+        linters: [forbidigo]
+        text: "panic"
+      - path-except: '^internal/core/'
+        linters: [forbidigo]
+        text: "core takes time"
+      - path: '^e2e/'
+        linters: [gosec]
+        text: G204
