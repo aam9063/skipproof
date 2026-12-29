@@ -1,0 +1,120 @@
+package core
+
+import (
+	"path"
+	"strings"
+)
+
+// Entry is a tracked file, symbolic link or submodule of a commit.
+type Entry struct {
+	Mode string
+	Hash string
+}
+
+// Tree maps the tracked paths of a commit to their entries. Directories are
+// implied by the paths below them.
+type Tree map[string]Entry
+
+// Change is a recorded input that is not proven unchanged.
+type Change struct {
+	Path   string `json:"path"`
+	Kind   Kind   `json:"kind"`
+	Reason string `json:"reason"`
+}
+
+// Change reasons. They are stable.
+const (
+	ReasonContent   = "content-changed"
+	ReasonType      = "type-changed"
+	ReasonListing   = "listing-changed"
+	ReasonCreated   = "path-created"
+	ReasonUntracked = "untracked-input"
+	ReasonUnknown   = "unknown-kind"
+)
+
+const directory = "dir"
+
+type index struct {
+	tree     Tree
+	children map[string]map[string]string // directory -> name -> mode or directory
+}
+
+func newIndex(t Tree) index {
+	ix := index{tree: t, children: map[string]map[string]string{".": {}}}
+	for p, e := range t {
+		mode := e.Mode
+		for p != "." {
+			parent := path.Dir(p)
+			if ix.children[parent] == nil {
+				ix.children[parent] = map[string]string{}
+			}
+			ix.children[parent][path.Base(p)] = mode
+			p, mode = parent, directory
+		}
+	}
+	return ix
+}
+
+// mode returns the mode of p, directory, or "" when p is not in the commit.
+func (ix index) mode(p string) string {
+	if _, ok := ix.children[p]; ok {
+		return directory
+	}
+	return ix.tree[p].Mode
+}
+
+// Diff returns the observations that may differ between base, where they were
+// recorded, and head. An empty result means every input is proven unchanged.
+func Diff(observations []Observation, base, head Tree) []Change {
+	b, h := newIndex(base), newIndex(head)
+	var changes []Change
+	for _, o := range observations {
+		if reason := compare(o, b, h); reason != "" {
+			changes = append(changes, Change{Path: o.Path, Kind: o.Kind, Reason: reason})
+		}
+	}
+	return changes
+}
+
+func compare(o Observation, base, head index) string {
+	inGitDir := o.Path == ".git" || strings.HasPrefix(o.Path, ".git/")
+	if inGitDir && (o.Kind == KindExists || o.Kind == KindAbsent) {
+		return "" // the git directory is part of any checkout
+	}
+	was, is := base.mode(o.Path), head.mode(o.Path)
+	switch o.Kind {
+	case KindAbsent:
+		switch {
+		case was != "":
+			return ReasonUntracked
+		case is != "":
+			return ReasonCreated
+		}
+	case KindExists, KindContent, KindListing:
+		switch {
+		case was == "":
+			return ReasonUntracked
+		case was != is:
+			return ReasonType
+		case o.Kind == KindContent && was != directory && base.tree[o.Path].Hash != head.tree[o.Path].Hash:
+			return ReasonContent
+		case o.Kind == KindListing && !sameChildren(base.children[o.Path], head.children[o.Path]):
+			return ReasonListing
+		}
+	default:
+		return ReasonUnknown
+	}
+	return ""
+}
+
+func sameChildren(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, mode := range a {
+		if b[name] != mode {
+			return false
+		}
+	}
+	return true
+}
