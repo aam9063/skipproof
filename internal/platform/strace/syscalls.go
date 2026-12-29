@@ -13,9 +13,15 @@ var processOnly = map[string]bool{
 	"clone": true, "clone3": true, "fork": true, "vfork": true,
 	"kill": true, "tkill": true, "tgkill": true, "pidfd_open": true, "pidfd_send_signal": true,
 	"rt_sigqueueinfo": true, "rt_tgsigqueueinfo": true,
-	// SAFETY: strace prints ??? for a thread that died while entering a call.
-	// The call never returned, so the program read nothing from it.
-	"???": true,
+}
+
+// unreadable reports a call strace could not identify, which it prints for a
+// thread that died while entering one, as ??? or as a meaningless number.
+//
+// SAFETY: it is only asked about calls that never returned, from which the
+// program read nothing.
+func unreadable(name string) bool {
+	return name == "???" || strings.HasPrefix(name, "syscall_0x")
 }
 
 // cwdRelative is the sentinel for calls whose path is relative to the working directory.
