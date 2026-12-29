@@ -32,7 +32,7 @@ func (System) OriginRepository(ctx context.Context) (string, error) {
 // empty when there is none, which only public repositories accept.
 func (System) GitHubToken(ctx context.Context) string {
 	for _, name := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
-		if token := os.Getenv(name); token != "" {
+		if token := strings.TrimSpace(os.Getenv(name)); token != "" {
 			return token
 		}
 	}

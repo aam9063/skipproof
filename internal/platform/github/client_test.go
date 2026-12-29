@@ -163,3 +163,27 @@ func TestMissingIsToldApartFromRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAPageThatIsNotJSONIsNotCached(t *testing.T) {
+	asked := 0
+	c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		reply(t, w, "<html>")
+	})
+	for range 2 {
+		if _, err := c.Tree(context.Background(), "abc"); err == nil {
+			t.Fatal("accepted")
+		}
+	}
+	if asked != 2 {
+		t.Errorf("asked %d", asked)
+	}
+}
+
+func TestTheTokenNeedsAnEncryptedAPI(t *testing.T) {
+	for api, ok := range map[string]bool{"https://ghe.example/api/v3": true, "http://127.0.0.1:1": true, "http://ghe.example": false, "ftp://x": false} {
+		if _, err := New(api, "o/r", "tok", t.TempDir(), false, io.Discard); (err == nil) != ok {
+			t.Errorf("%s: %v", api, err)
+		}
+	}
+}

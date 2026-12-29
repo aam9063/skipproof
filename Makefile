@@ -15,6 +15,7 @@ typecheck:
 	go vet -tags e2e ./...
 
 lint:
+	# Not ".": walking .git would make the record of this check unusable.
 	test -z "$$(gofmt -l cmd internal e2e testdata)"
 	$(GOLANGCI) run ./...
 

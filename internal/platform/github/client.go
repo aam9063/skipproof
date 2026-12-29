@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,6 +45,9 @@ func New(api, repository, token, cacheDir string, refresh bool, log io.Writer) (
 	if api == "" {
 		api = "https://api.github.com"
 	}
+	if err := secure(api); err != nil {
+		return nil, err
+	}
 	if cacheDir == "" {
 		base, err := os.UserCacheDir()
 		if err != nil {
@@ -55,6 +59,18 @@ func New(api, repository, token, cacheDir string, refresh bool, log io.Writer) (
 		API: api, Repository: repository, Token: token, CacheDir: cacheDir, Refresh: refresh,
 		HTTP: &http.Client{Timeout: time.Minute}, Log: log, Sleep: Sleep,
 	}, nil
+}
+
+// secure rejects an API that would receive the token in clear text.
+func secure(api string) error {
+	u, err := url.Parse(api)
+	if err != nil {
+		return fmt.Errorf("API address: %w", err)
+	}
+	if u.Scheme == "https" || u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("API address %s: only https may receive a token", u.Redacted())
 }
 
 // Sleep waits for d or until ctx ends.
@@ -85,8 +101,15 @@ func (c *Client) get(ctx context.Context, endpoint, accept string, cache bool) (
 		}
 	}
 	data, err := c.fetch(ctx, endpoint, accept)
-	if err != nil || !cache {
-		return data, err
+	if err != nil {
+		return nil, err
+	}
+	// A proxy's error page must not become the answer of every later run.
+	if accept == jsonType && !json.Valid(data) {
+		return nil, fmt.Errorf("GET %s: the answer is not JSON", endpoint)
+	}
+	if !cache {
+		return data, nil
 	}
 	path := c.cachePath(endpoint, accept)
 	if err := os.MkdirAll(c.CacheDir, 0o700); err != nil {
@@ -113,7 +136,6 @@ func (c *Client) fetch(ctx context.Context, endpoint, accept string) ([]byte, er
 		retry := false
 		switch {
 		case err != nil:
-			// A token that cannot be sent is not a network error worth retrying.
 			wait, retry = time.Duration(attempt)*2*time.Second, ctx.Err() == nil
 		case status == http.StatusOK:
 			return body, nil
@@ -124,7 +146,7 @@ func (c *Client) fetch(ctx context.Context, endpoint, accept string) ([]byte, er
 			return nil, failure(endpoint, status, body, err)
 		}
 		// Waiting is only worth reporting; a failed write changes nothing.
-		_, _ = fmt.Fprintf(c.Log, "skipproof: GitHub asks to wait %s\n", wait.Round(time.Second))
+		_, _ = fmt.Fprintf(c.Log, "skipproof: %v; trying again in %s\n", failure(endpoint, status, body, err), wait.Round(time.Second))
 		if err := c.Sleep(ctx, wait); err != nil {
 			return nil, err
 		}

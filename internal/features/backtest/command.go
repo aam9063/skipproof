@@ -71,7 +71,7 @@ func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer
 	flags := flag.NewFlagSet("backtest", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.IntVar(&o.prs, "prs", 50, "how many merged pull requests to replay")
-	flags.StringVar(&o.repo, "repo", "", "owner/name; default: the origin remote")
+	flags.StringVar(&o.repo, "repo", "", "owner/name; default: $GITHUB_REPOSITORY, else the origin remote")
 	flags.StringVar(&o.records, "records", "", "record directory")
 	flags.StringVar(&o.cache, "cache", "", "directory for cached API responses")
 	flags.BoolVar(&o.refresh, "refresh", false, "ignore cached API responses")
@@ -144,8 +144,11 @@ func backtest(ctx context.Context, o *options, deps Deps, stderr io.Writer) (Rep
 		return Report{}, err
 	}
 	if o.repo == "" {
-		if o.repo, err = deps.Workspace.OriginRepository(ctx); err != nil || !validRepository(o.repo) {
-			return Report{}, fmt.Errorf("find the repository, or pass --repo: %q, %w", o.repo, err)
+		if o.repo, err = deps.Workspace.OriginRepository(ctx); err != nil {
+			return Report{}, fmt.Errorf("find the repository, or pass --repo: %w", err)
+		}
+		if !validRepository(o.repo) {
+			return Report{}, fmt.Errorf("%q is not owner/name; pass --repo", o.repo)
 		}
 	}
 	source, err := deps.Open(ctx, o.repo, o.cache, o.refresh)
@@ -241,24 +244,40 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 	slices.SortStableFunc(runs, func(a, b CIRun) int { return a.Start.Compare(b.Start) })
 	seen := map[string]bool{}
 	for _, run := range runs {
-		// Reopening or labelling runs a workflow again; the first run that did
-		// anything is what the pull request waited for.
-		if run.Event != "pull_request" || seen[run.Workflow] {
+		if run.Event != "pull_request" {
 			continue
 		}
 		converted, err := r.run(ctx, pr.Head, run)
 		if err != nil {
 			return pr, err
 		}
-		if slices.ContainsFunc(converted.Jobs, func(j core.JobRun) bool { return j.Conclusion != "skipped" }) {
+		// Reopening, labelling or cancel-in-progress leave several runs of a
+		// workflow. The first one that ran to the end is what was waited for.
+		if !seen[run.Workflow] && ranToTheEnd(converted.Jobs) {
 			seen[run.Workflow] = true
 			pr.Runs = append(pr.Runs, converted)
+		} else {
+			pr.Reruns = append(pr.Reruns, converted.Jobs...)
 		}
 	}
 	if len(pr.Runs) == 0 {
-		return pr, fmt.Errorf("%w: no pull_request jobs for its last commit", ErrUnavailable)
+		return pr, fmt.Errorf("%w: no finished pull_request jobs for its last commit", ErrUnavailable)
 	}
 	return pr, r.baseFailures(ctx, base, pr.FailedBase)
+}
+
+func ranToTheEnd(jobs []core.JobRun) bool {
+	ran := false
+	for _, j := range jobs {
+		switch j.Conclusion {
+		case "cancelled":
+			return false
+		case "skipped":
+		default:
+			ran = true
+		}
+	}
+	return ran
 }
 
 func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.WorkflowRun, error) {
@@ -280,8 +299,13 @@ func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.Wor
 		if !found && ordered {
 			return converted, fmt.Errorf("%w: cannot tell which job of %s %q is", ErrUnavailable, run.Workflow, j.Name)
 		}
+		// The check of a job named after an expression is its literal part.
+		gate := r.gate(j.Name)
+		if job := definition[key]; gate == "" && found && job.open {
+			gate = r.gate(job.name)
+		}
 		converted.Jobs = append(converted.Jobs, core.JobRun{
-			Key: key, Name: j.Name, Needs: needs, Gate: r.gate(j.Name),
+			Key: key, Name: j.Name, Needs: needs, Gate: gate,
 			Conclusion: j.Conclusion, Attempt: j.Attempt, Start: j.Start, End: j.End,
 		})
 	}

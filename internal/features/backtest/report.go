@@ -181,6 +181,14 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8884;pa
 `))
 
 func emit(r Report, o options, w Workspace, stdout io.Writer) error {
+	// The terminal comes first: a bad file path must not lose the report.
+	if o.json {
+		if err := json.NewEncoder(stdout).Encode(r); err != nil {
+			return err
+		}
+	} else if _, err := io.WriteString(stdout, r.Markdown()); err != nil {
+		return err
+	}
 	if o.markdown != "" {
 		if err := w.Write(o.markdown, []byte(r.Markdown())); err != nil {
 			return fmt.Errorf("write %s: %w", o.markdown, err)
@@ -199,9 +207,5 @@ func emit(r Report, o options, w Workspace, stdout io.Writer) error {
 			return fmt.Errorf("write %s: %w", o.html, err)
 		}
 	}
-	if o.json {
-		return json.NewEncoder(stdout).Encode(r)
-	}
-	_, err := io.WriteString(stdout, r.Markdown())
-	return err
+	return nil
 }

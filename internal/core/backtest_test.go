@@ -121,3 +121,13 @@ func TestBacktestBlocker(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestAFailureInALaterRunIsStillMissed(t *testing.T) {
+	bad := job("unit", 20, 30)
+	bad.Conclusion = "failure"
+	skips := map[string]bool{"unit": true}
+	passed := PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{job("unit", 0, 10)}}}, Reruns: []JobRun{bad}}
+	if got := SimulatePull(passed, skips, 0); len(got.MissedChecks) != 1 || got.MissedChecks[0].Class != MissedFlaky || got.Wait != 10*time.Minute {
+		t.Errorf("%+v", got)
+	}
+}

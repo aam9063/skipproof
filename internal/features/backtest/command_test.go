@@ -77,11 +77,15 @@ func (history) Runs(_ context.Context, commit string) ([]CIRun, error) {
 	return []CIRun{
 		{ID: id + 100, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: minutes(60), Done: true}, // reopened
 		{ID: id, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: t0, Done: true},
+		{ID: id + 200, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: minutes(-5), Done: true}, // cancelled
 		{ID: 9, Event: "push", Start: t0, Done: true},
 	}, nil
 }
 
-func (history) Jobs(context.Context, CIRun) ([]Job, error) {
+func (history) Jobs(_ context.Context, run CIRun) ([]Job, error) {
+	if run.ID > 200 {
+		return []Job{{Name: "build", Conclusion: "cancelled", Attempt: 1, Start: t0, End: t0}}, nil
+	}
 	return []Job{
 		{Name: "build", Conclusion: "success", Attempt: 1, Start: t0, End: minutes(2)},
 		{Name: "Unit tests (1)", Conclusion: "success", Attempt: 1, Start: minutes(2), End: minutes(12)},
@@ -218,4 +222,26 @@ jobs:
 	if r.gate("Test (lint) (2)") != "b" || r.gate("Test (1)") != "a" || r.gate("Tests") != "" {
 		t.Error("gate precedence")
 	}
+}
+
+func TestMatrixNamedAfterAnExpressionIsGated(t *testing.T) {
+	definition, err := parseWorkflow([]byte(`jobs: {build: {name: "Build ${{ matrix.os }}"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := replayer{
+		source:    matrixRun{},
+		config:    core.Config{Jobs: map[string]core.Job{"b": {Check: "Build"}}},
+		workflows: map[string]map[string]workflowJob{"wf": definition},
+	}
+	got, err := r.run(context.Background(), core.Tree{"ci.yml": {Hash: "wf"}}, CIRun{Workflow: "ci.yml", Done: true})
+	if err != nil || len(got.Jobs) != 1 || got.Jobs[0].Gate != "b" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+type matrixRun struct{ history }
+
+func (matrixRun) Jobs(context.Context, CIRun) ([]Job, error) {
+	return []Job{{Name: "Build linux", Conclusion: "success"}}, nil
 }

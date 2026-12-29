@@ -36,6 +36,9 @@ type PullRequest struct {
 	Base, Head Tree            // Base is the merge base
 	FailedBase map[string]bool // job names that failed on the merge base
 	Runs       []WorkflowRun
+	// Reruns are jobs of further runs of the head commit. They are not waited
+	// for, but what they found still counts.
+	Reruns []JobRun
 }
 
 // Missed is a failure that skipping would have hidden.
@@ -99,6 +102,11 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 	result := PullResult{Number: pr.Number, Skipped: []string{}, MissedChecks: []Missed{}}
 	for _, run := range pr.Runs {
 		first, attempts := firstAttempts(run.Jobs)
+		for _, j := range pr.Reruns {
+			if _, ok := attempts[j.Name]; ok {
+				attempts[j.Name] = append(attempts[j.Name], j)
+			}
+		}
 		finish, simulated := schedule(run.Start, first, skips, decide)
 		gated := false
 		for i, j := range first {
@@ -149,12 +157,11 @@ func firstAttempts(jobs []JobRun) ([]JobRun, map[string][]JobRun) {
 }
 
 func classify(attempts []JobRun, failedOnBase bool) string {
-	at := slices.IndexFunc(attempts, func(j JobRun) bool { return Failed(j.Conclusion) })
 	switch {
-	case at < 0:
+	case !slices.ContainsFunc(attempts, func(j JobRun) bool { return Failed(j.Conclusion) }):
 		return ""
-	case slices.ContainsFunc(attempts[at+1:], func(j JobRun) bool { return j.Conclusion == "success" }):
-		return MissedFlaky
+	case slices.ContainsFunc(attempts, func(j JobRun) bool { return j.Conclusion == "success" }):
+		return MissedFlaky // the same commit both passed and failed
 	case failedOnBase:
 		return MissedFailingBase
 	}

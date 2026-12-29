@@ -70,7 +70,7 @@ Action input.
 - Code location: `internal/features/backtest/`, `internal/core/backtest.go`, `internal/platform/github/`
 - External systems: GitHub REST API (`GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`)
 - Fixtures and tests: `internal/features/backtest/command_test.go`, `internal/platform/github/client_test.go`
-- Only a 404, a 422, an oversized tree, an unfinished run or an unmatched job name leaves one pull request out; any other API failure ends without a report. Run listings are never cached, jobs only once their run finished
+- What one pull request lacks (404, 422, oversized tree, no merge base, unreadable workflow, unmatched job name, unfinished or no `pull_request` jobs) leaves it out; any other API failure ends without a report. Run listings are never cached, jobs only once their run finished
 - Known pitfalls: a tool that walks the whole tree (`gofmt -l .`) reads `.git` and makes a record non-reusable; so does Go's VCS stamping, avoided with `GOFLAGS=-buildvcs=false`
 
 ## GitHub Action (planned, M4)
