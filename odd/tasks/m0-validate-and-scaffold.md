@@ -35,3 +35,4 @@ Size: large. Branch: `chore/m0-validate-and-scaffold` from `dev`.
 - **L11** 2026-12-29. `golangci-lint` pinned to v2.14.0, the version verified here. `make fixtures` (M1) and `make test-soundness` (M2) fail on purpose until implemented.
 - **L12** 2026-12-29. Open question for M1: its exit criterion ("changing any recorded input flips the decision to run") needs the M2 decision function. Plan: build the minimal pure comparison in `internal/core` during M1.
 - **L13** 2026-12-29. RDD: `review assess --base-ref dev` returned `high` risk, `review_due: true`. `review start` (lineage `review-29eb34d6d0d1d0cb`) returned `consent_required`. Waiting for Albert's answer. Push retried, still 403.
+- **L14** 2026-12-29. Access fixed. `main`, `dev` and the M0 branch pushed; PR #1 to `dev` opened. This supersedes L3. Branch protection on `main` is still to be set by hand (the session proxy refuses that API).
