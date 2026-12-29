@@ -34,6 +34,9 @@ const (
 	ReasonNotAbsent = "tracked-but-seen-absent"
 )
 
+// ModeSubmodule is the git mode of a submodule.
+const ModeSubmodule = "160000"
+
 const directory = "dir"
 
 type index struct {

@@ -40,7 +40,7 @@ func request(docs ...Document) RecordRequest {
 	return RecordRequest{
 		Job: "unit", Config: Job{TracedSteps: 1}, Commit: "abc", Now: now, Platform: machine,
 		Env: []EnvHash{{"NODE_ENV", "h1"}}, Documents: docs, Tree: baseTree(),
-		Workflows: []string{"jobs:\n  unit:\n    steps:\n      - uses: ./tools/act\n"},
+		ActionSources: []string{"jobs:\n  unit:\n    steps:\n      - uses: ./tools/act\n"},
 	}
 }
 
@@ -109,8 +109,8 @@ func TestInvalidRecords(t *testing.T) {
 func TestRule1DefaultBranchRunsEverything(t *testing.T) {
 	r := goodRecord(t)
 	s := situation(baseTree())
-	s.DefaultBranch = true
-	expect(t, Evaluate(config(t), &r, s), ReasonDefaultBranch)
+	s.RunAll = true
+	expect(t, Evaluate(config(t), &r, s), ReasonNeverReused)
 }
 
 func TestRule2OnlyListedAndNeverSensitiveJobs(t *testing.T) {
@@ -122,7 +122,8 @@ func TestRule2OnlyListedAndNeverSensitiveJobs(t *testing.T) {
 	r.Env = nil
 	expect(t, Evaluate(config(t), &r, s), ReasonSensitiveJob)
 	for _, name := range []string{"Release", "publish-npm", "security-scan", "codeql", "sign"} {
-		c := Config{Jobs: map[string]Job{name: {}}, RecordTTLDays: 7}
+		days := 7
+		c := Config{Jobs: map[string]Job{name: {}}, RecordTTLDays: &days}
 		s.Job, r.Job = name, name
 		expect(t, Evaluate(c, &r, s), ReasonSensitiveJob)
 	}
@@ -262,7 +263,7 @@ func TestRule7RecordsExpireAndPinTheMachine(t *testing.T) {
 
 func TestRule9ShadowIsTheDefault(t *testing.T) {
 	c, err := ParseConfig([]byte(`{"schema_version":1}`))
-	if err != nil || c.Mode != ModeShadow || *c.SamplePercent != 5 || c.RecordTTLDays != 7 || c.DefaultBranch != "main" {
+	if err != nil || c.Mode != ModeShadow || *c.SamplePercent != 5 || *c.RecordTTLDays != 7 || c.DefaultBranch != "main" {
 		t.Errorf("defaults = %+v, %v", c, err)
 	}
 }
@@ -294,7 +295,7 @@ func TestConfigRejects(t *testing.T) {
 	for _, bad := range []string{
 		``, `{}`, `{"schema_version":2}`, `{"schema_version":1,"mode":"on"}`,
 		`{"schema_version":1,"sample_percent":101}`, `{"schema_version":1,"record_ttl_days":-1}`,
-		`{"schema_version":1,"jobz":{}}`, `{"schema_version":1} {}`,
+		`{"schema_version":1,"jobz":{}}`, `{"schema_version":1} {}`, `{"schema_version":1,"record_ttl_days":0}`,
 		`{"schema_version":1,"jobs":{"a":{"traced_steps":-1}}}`, `{"schema_version":1,"jobs":{"../x":{}}}`,
 	} {
 		if _, err := ParseConfig([]byte(bad)); err == nil {
@@ -352,7 +353,7 @@ func TestPropertyChangedInputNeverSkips(t *testing.T) {
 			continue
 		}
 		req := request(document(o))
-		req.Tree, req.Workflows = tree, nil
+		req.Tree, req.ActionSources = tree, nil
 		r := build(t, req)
 		head := Tree{}
 		for k, v := range tree {
@@ -430,5 +431,21 @@ func TestRule3ModifiedBeforeAnyTracedStepProducedIt(t *testing.T) {
 	ok.Modified = []string{"src/a.js"}
 	if r := build(t, ok); len(r.Issues) != 0 {
 		t.Errorf("issues = %v", r.Issues)
+	}
+}
+
+// Deleting a file after reading it does not explain where it came from.
+func TestRule5ReadThenRemovedIsNotReusable(t *testing.T) {
+	d := document(read, Observation{"generated.js", KindContent})
+	d.Produced = []string{"generated.js"}
+	cleanup := document(read)
+	cleanup.Produced = []string{"generated.js"}
+	for name, r := range map[string]Record{
+		"same step":  build(t, request(d)),
+		"later step": build(t, request(document(Observation{"generated.js", KindContent}), cleanup)),
+	} {
+		if len(r.Issues) == 0 {
+			t.Errorf("%s: reusable", name)
+		}
 	}
 }

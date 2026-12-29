@@ -59,16 +59,16 @@ var ErrNotGreen = errors.New("a traced step failed")
 
 // RecordRequest is what a record is built from.
 type RecordRequest struct {
-	Job       string
-	Config    Job
-	Commit    string
-	Now       time.Time
-	Platform  Platform
-	Env       []EnvHash  // as the record step sees it
-	Modified  []string   // tracked files that differ from Commit in the work tree
-	Documents []Document // in the order the steps ran
-	Tree      Tree
-	Workflows []string // content of every workflow file
+	Job           string
+	Config        Job
+	Commit        string
+	Now           time.Time
+	Platform      Platform
+	Env           []EnvHash  // as the record step sees it
+	Modified      []string   // tracked files that differ from Commit in the work tree
+	Documents     []Document // in the order the steps ran
+	Tree          Tree
+	ActionSources []string // content of the files that may use local actions
 }
 
 // BuildRecord turns the documents of a green job into a record. A record with
@@ -79,6 +79,8 @@ func BuildRecord(req RecordRequest) (Record, error) {
 		Platform: req.Platform, Env: req.Env, Inputs: []Input{}, Issues: []Issue{},
 	}
 	issues := map[Issue]bool{}
+	// Each observation maps to whether some step saw it before any earlier step
+	// had produced it, in which case production cannot explain it.
 	observed := map[Observation]bool{}
 	produced := pathSet{}
 	if len(req.Documents) < req.Config.TracedSteps {
@@ -106,7 +108,7 @@ func BuildRecord(req RecordRequest) (Record, error) {
 			issues[Issue{Code: IssueEnvDiffers}] = true
 		}
 		for _, o := range d.Observations {
-			observed[o] = true
+			observed[o] = observed[o] || !produced.covers(o.Path)
 			// SAFETY: a file that differs from the commit was not the committed
 			// one, unless an earlier traced step made it from recorded inputs.
 			if (o.Kind == KindContent || o.Kind == KindExists) && modified[o.Path] && !produced.covers(o.Path) {
@@ -118,19 +120,19 @@ func BuildRecord(req RecordRequest) (Record, error) {
 		}
 	}
 	index := newIndex(req.Tree)
-	for _, o := range alwaysInputs(req.Tree, req.Workflows) {
+	for _, o := range alwaysInputs(req.Tree, req.ActionSources) {
 		observed[o] = true
 	}
 	if req.Platform.Image == "" {
 		issues[Issue{Code: IssueNoImage}] = true
 	}
-	for o := range observed {
+	for o, unexplained := range observed {
 		if isGitMetadata(o) {
 			continue
 		}
 		tracked := index.mode(o.Path) != ""
-		if !tracked && o.Kind != KindAbsent && produced.covers(o.Path) {
-			continue // a traced step created it from inputs that are recorded
+		if !tracked && o.Kind != KindAbsent && !unexplained {
+			continue // an earlier traced step created it from recorded inputs
 		}
 		if d, ok := declared(o.Path, req.Config.Dependencies); ok && !tracked {
 			lockfile := Input{Path: d.Lockfile, Kind: KindContent, State: index.state(Observation{Path: d.Lockfile, Kind: KindContent})}
@@ -143,7 +145,7 @@ func BuildRecord(req RecordRequest) (Record, error) {
 		}
 		state := index.state(o)
 		if state == "" {
-			if o.Kind == KindAbsent && produced.covers(o.Path) {
+			if o.Kind == KindAbsent && !unexplained {
 				continue
 			}
 			issues[Issue{Code: IssueUntrackedInput, Detail: o.Path}] = true

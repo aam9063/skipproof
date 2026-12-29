@@ -14,7 +14,7 @@ type Reason string
 const (
 	ReasonUnknownState    Reason = "unknown" // the reason of the zero Decision
 	ReasonInputsUnchanged Reason = "inputs-unchanged"
-	ReasonDefaultBranch   Reason = "default-branch"
+	ReasonNeverReused     Reason = "event-never-reuses"
 	ReasonNotConfigured   Reason = "job-not-configured"
 	ReasonSensitiveJob    Reason = "job-never-skipped"
 	ReasonNoRecord        Reason = "no-record"
@@ -63,13 +63,13 @@ func (d Decision) Path() string { return d.path }
 // Situation is the commit and machine a job would run on.
 type Situation struct {
 	Job string
-	// DefaultBranch is set when the commit is being built for the default
-	// branch, where everything runs.
-	DefaultBranch bool
-	Head          Tree
-	Now           time.Time
-	Platform      Platform
-	Env           []EnvHash
+	// RunAll is set for events that never reuse records, such as a push to the
+	// default branch.
+	RunAll   bool
+	Head     Tree
+	Now      time.Time
+	Platform Platform
+	Env      []EnvHash
 }
 
 // Changed lists the inputs of record that differ in head.
@@ -90,9 +90,9 @@ func Evaluate(config Config, record *Record, s Situation) Decision {
 	if _, ok := config.Jobs[s.Job]; !ok {
 		return Run(ReasonNotConfigured, "")
 	}
-	// SAFETY: the default branch always runs everything.
-	if s.DefaultBranch {
-		return Run(ReasonDefaultBranch, "")
+	// SAFETY: the default branch, and anything but a pull request, runs all.
+	if s.RunAll {
+		return Run(ReasonNeverReused, "")
 	}
 	// SAFETY: deploy, release and security jobs always run.
 	if sensitive.MatchString(s.Job) {
@@ -109,7 +109,7 @@ func Evaluate(config Config, record *Record, s Situation) Decision {
 		return Run(ReasonRecordInvalid, "no inputs")
 	}
 	age := s.Now.Sub(record.CreatedAt)
-	if age < 0 || age > time.Duration(config.RecordTTLDays)*24*time.Hour {
+	if age < 0 || age > time.Duration(*config.RecordTTLDays)*24*time.Hour {
 		return Run(ReasonExpired, "")
 	}
 	if s.Platform.Image == "" || record.Platform != s.Platform {

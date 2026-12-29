@@ -48,6 +48,7 @@ type Report struct {
 	Head          string       `json:"head"`
 	Mode          string       `json:"mode"`
 	Decision      string       `json:"decision"`
+	WouldSkip     bool         `json:"would_skip"`
 	Reason        core.Reason  `json:"reason"`
 	Path          string       `json:"path,omitempty"`
 	RecordCommit  string       `json:"record_commit,omitempty"`
@@ -107,6 +108,9 @@ func explain(ctx context.Context, deps Deps, job, head, records string) (Report,
 	if records == "" {
 		records = filepath.Join(committed.Root, ".skipproof", "records")
 	}
+	if resolved, linkErr := filepath.EvalSymlinks(records); linkErr == nil {
+		records = resolved
+	}
 	if records, err = filepath.Abs(records); err != nil {
 		return Report{}, err
 	}
@@ -115,7 +119,11 @@ func explain(ctx context.Context, deps Deps, job, head, records string) (Report,
 	d := outcome.Decision
 	report := Report{
 		SchemaVersion: core.SchemaVersion, Job: job, Head: committed.Commit, Mode: committed.Config.Mode,
-		Decision: d.Verdict(), Reason: d.Reason(), Path: d.Path(), Changed: []Input{}, Issues: []core.Issue{},
+		Decision: "run", WouldSkip: d.Skips(), Reason: d.Reason(), Path: d.Path(), Changed: []Input{}, Issues: []core.Issue{},
+	}
+	// SAFETY: shadow mode predicts and never skips.
+	if committed.Config.Mode == core.ModeEnforce {
+		report.Decision = d.Verdict()
 	}
 	if r := outcome.Record; r != nil {
 		report.RecordCommit, report.Inputs = r.Commit, len(r.Inputs)
@@ -132,7 +140,7 @@ func write(w io.Writer, r Report, asJSON bool) error {
 		return json.NewEncoder(w).Encode(r)
 	}
 	lines := []string{fmt.Sprintf("%s: %s (%s %s)", r.Job, r.Decision, r.Reason, r.Path)}
-	if r.Mode == core.ModeShadow && r.Decision == "skip" {
+	if r.WouldSkip && r.Decision == "run" {
 		lines = append(lines, "shadow mode: the job still runs")
 	}
 	if r.RecordCommit != "" {

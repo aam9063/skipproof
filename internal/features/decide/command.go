@@ -112,6 +112,9 @@ func decide(ctx context.Context, o options, deps Deps) (Report, error) {
 	if o.records == "" {
 		o.records = filepath.Join(committed.Root, ".skipproof", "records")
 	}
+	if resolved, linkErr := filepath.EvalSymlinks(o.records); linkErr == nil {
+		o.records = resolved
+	}
 	if o.records, err = filepath.Abs(o.records); err != nil {
 		return Report{}, err
 	}

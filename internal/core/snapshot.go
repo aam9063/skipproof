@@ -119,8 +119,8 @@ func DecideJobs(repo Repository, c Committed, records string, m Machine, jobs []
 		}
 		d := Evaluate(c.Config, record, Situation{
 			Job: job, Head: c.Tree, Now: m.Now, Platform: m.Platform,
-			Env:           HashEnv(c.Config.Jobs[job].Env, m.Env),
-			DefaultBranch: RunsEverything(m.Origin),
+			Env:    HashEnv(c.Config.Jobs[job].Env, m.Env),
+			RunAll: RunsEverything(m.Origin),
 		})
 		d = Sample(d, *c.Config.SamplePercent, c.Commit, job)
 		outcomes = append(outcomes, Outcome{Job: job, Decision: d, Record: record})

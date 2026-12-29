@@ -43,7 +43,7 @@ type Config struct {
 	SchemaVersion int            `json:"schema_version"`
 	DefaultBranch string         `json:"default_branch"`
 	Mode          string         `json:"mode"`
-	RecordTTLDays int            `json:"record_ttl_days"`
+	RecordTTLDays *int           `json:"record_ttl_days"`
 	SamplePercent *int           `json:"sample_percent"`
 	Jobs          map[string]Job `json:"jobs"`
 }
@@ -82,14 +82,15 @@ func ParseConfig(data []byte) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("%s: mode must be %q or %q", ConfigPath, ModeShadow, ModeEnforce)
 	}
-	if c.RecordTTLDays == 0 {
-		c.RecordTTLDays = DefaultRecordTTLDays
+	if c.RecordTTLDays == nil {
+		days := DefaultRecordTTLDays
+		c.RecordTTLDays = &days
 	}
 	if c.SamplePercent == nil {
 		percent := DefaultSamplePercent
 		c.SamplePercent = &percent
 	}
-	if c.RecordTTLDays < 0 || *c.SamplePercent < 0 || *c.SamplePercent > 100 {
+	if *c.RecordTTLDays <= 0 || *c.SamplePercent < 0 || *c.SamplePercent > 100 {
 		return Config{}, errors.New(ConfigPath + ": record_ttl_days must be positive and sample_percent between 0 and 100")
 	}
 	for name, job := range c.Jobs {

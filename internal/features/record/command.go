@@ -117,7 +117,7 @@ func build(ctx context.Context, o options, deps Deps) (core.Record, string, erro
 		// Unreadable documents would block every later record.
 		return none, "", errors.Join(err, discard(w, consumed))
 	}
-	workflows, err := workflows(ctx, w, committed)
+	sources, err := actionSources(ctx, w, committed)
 	if err != nil {
 		return none, "", err
 	}
@@ -128,7 +128,7 @@ func build(ctx context.Context, o options, deps Deps) (core.Record, string, erro
 	record, err := core.BuildRecord(core.RecordRequest{
 		Job: o.job, Config: job, Commit: committed.Commit, Now: deps.Now, Platform: w.Platform(),
 		Env: core.HashEnv(job.Env, deps.Env), Modified: modified, Documents: documents,
-		Tree: committed.Tree, Workflows: workflows,
+		Tree: committed.Tree, ActionSources: sources,
 	})
 	if errors.Is(err, core.ErrNotGreen) {
 		// SAFETY: an older record must not outlive a failure.
@@ -186,12 +186,16 @@ func read(w Workspace, dir string) ([]core.Document, []string, error) {
 	return documents, paths, nil
 }
 
-func workflows(ctx context.Context, w Workspace, c core.Committed) ([]string, error) {
+// actionSources reads the files that may name a local action.
+func actionSources(ctx context.Context, w Workspace, c core.Committed) ([]string, error) {
 	var contents []string
 	for path, entry := range c.Tree {
 		// Actions can use further local actions from anywhere in the tree.
 		if name := filepath.Base(path); !strings.HasPrefix(path, ".github/") && name != "action.yml" && name != "action.yaml" {
 			continue
+		}
+		if entry.Mode == core.ModeSubmodule {
+			continue // its commit is an input already; there is no blob to read
 		}
 		data, err := w.Blob(ctx, c.Root, entry.Hash)
 		if err != nil {
