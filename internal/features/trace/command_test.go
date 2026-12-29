@@ -54,11 +54,11 @@ func (f *fakeMachine) Write(_ string, data []byte) error {
 }
 
 func run(f *fakeMachine, args ...string) (int, string) {
-	var out, errOut bytes.Buffer
+	var errOut bytes.Buffer
 	code := Run(context.Background(), args, Deps{
 		Repo: f, Files: f, Tracer: f, Store: f, Now: time.Unix(1, 0),
 		Env: func(string) (string, bool) { return "secret-value", true },
-	}, &out, &errOut)
+	}, &errOut)
 	return code, errOut.String()
 }
 

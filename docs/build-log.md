@@ -18,3 +18,12 @@
   that was read as "the repository root does not exist".
 - `node --test` lists `docs/` and `web/` without reading them, as the brief said.
 - Tracing overhead on tiny fixtures: +35 % to +131 % (`performance.md`).
+
+## 2026-12-29, M2 and the M1 review
+
+- Four review rounds on M1 found three wrong skips that tests had missed: a
+  `stat` hiding a size change, a moved submodule, and a new symbolic link above
+  an absent path. Each became a failing test before its fix.
+- Reviewing the fix mattered as much: the second correction broke Ctrl-C and the
+  validator rejected it.
+- `decide` takes 237 ms on 50,000 files.

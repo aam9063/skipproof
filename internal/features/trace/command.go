@@ -81,8 +81,9 @@ func parseOptions(args []string, outDir string, stderr io.Writer) (options, erro
 }
 
 // Run executes `skipproof trace` and returns the traced command's exit code.
-// The summary goes to stderr because stdout belongs to the command.
-func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer) int {
+// The summary goes to stderr because stdout belongs to the command, which the
+// Tracer runs with its own streams.
+func Run(ctx context.Context, args []string, deps Deps, stderr io.Writer) int {
 	// The exit code already reports the failure if stderr is unwritable.
 	report := func(format string, a ...any) { _, _ = fmt.Fprintf(stderr, "skipproof: "+format+"\n", a...) }
 

@@ -50,7 +50,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			Repo: system, Files: system, Store: system, Now: time.Now(), OutDir: observations, Env: os.LookupEnv,
 			Tracer: strace.Runner{Stdin: os.Stdin, Stdout: stdout, Stderr: stderr},
 		}
-		return trace.Run(ctx, args, deps, stdout, stderr)
+		return trace.Run(ctx, args, deps, stderr)
 	case "record":
 		deps := record.Deps{Workspace: system, Env: os.LookupEnv, Now: time.Now(), Observations: observations}
 		return record.Run(ctx, args, deps, stdout, stderr)

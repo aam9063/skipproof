@@ -259,3 +259,23 @@ func TestSoundnessErrorsAreNotSkips(t *testing.T) {
 		t.Errorf("a failed decision wrote an output: %v", err)
 	}
 }
+
+// Rule 5: what the Docker daemon reads never shows in a trace.
+func TestSoundnessRule5DockerSocket(t *testing.T) {
+	dir := repository(t, "cases")
+	document, _ := traced(t, dir, "python3", "-c",
+		"import socket; socket.socket(socket.AF_UNIX).connect_ex('/var/run/docker.sock')")
+	if len(document.Issues) != 1 || document.Issues[0].Code != core.IssueUnixSocket {
+		t.Errorf("issues = %v, want %s", document.Issues, core.IssueUnixSocket)
+	}
+}
+
+// Rule 8: a warm tool cache would hide the reads it replaces.
+func TestSoundnessRule8ColdCaches(t *testing.T) {
+	dir := repository(t, "cases")
+	t.Setenv("GOCACHE", "/tmp/warm-cache")
+	_, code := traced(t, dir, "sh", "-c", `test "$GOCACHE" != /tmp/warm-cache && test "$PYTHONDONTWRITEBYTECODE" = 1`)
+	if code != 0 {
+		t.Errorf("the command saw the warm cache (exit %d)", code)
+	}
+}

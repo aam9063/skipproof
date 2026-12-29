@@ -18,12 +18,24 @@ var forwarded = []os.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT, sys
 // signals to the whole group, so skipproof only has to survive them; SIGTERM,
 // which a terminal never sends, keeps its default effect.
 func isolate(cmd *exec.Cmd, signals chan<- os.Signal) {
-	if isTerminal(os.Stdin) {
+	if interactive() {
 		signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT)
 		return
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	signal.Notify(signals, forwarded...)
+}
+
+// interactive reports a controlling terminal, which exists whatever the
+// standard streams are redirected to.
+func interactive() bool {
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false
+	}
+	// Nothing was written, so closing cannot lose data.
+	_ = tty.Close()
+	return true
 }
 
 func forward(cmd *exec.Cmd, s os.Signal) {

@@ -280,6 +280,8 @@ func TestSignalSentToSkipproof(t *testing.T) {
 	cmd := exec.Command(binary(t), "trace", "--job", "job", "--out", t.TempDir(), "--",
 		"sh", "-c", "touch "+ready+"; exec sleep 20")
 	cmd.Dir = dir
+	// A supervisor has no controlling terminal to deliver signals through.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

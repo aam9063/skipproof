@@ -38,8 +38,10 @@ linters:
       - path-except: '^internal/core/'
         linters: [forbidigo]
         text: "core takes time"
+      # The end-to-end tests run processes and write fixtures on purpose.
       - path: '^e2e/'
         linters: [gosec]
+        text: 'G(204|301|302|304|306)'
       - path: '_test\.go$'
         linters: [gosec]
         text: G404
