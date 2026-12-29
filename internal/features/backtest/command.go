@@ -156,7 +156,7 @@ func backtest(ctx context.Context, o *options, deps Deps, stderr io.Writer) (Rep
 	if err != nil {
 		return Report{}, fmt.Errorf("list pull requests: %w", err)
 	}
-	replay := &replayer{source: source, config: config, records: records, workflows: map[string]map[string]workflowJob{}}
+	replay := &replayer{source: source, config: config, workflows: map[string]map[string]workflowJob{}}
 	report := newReport(o.repo, deps.Now, o.decide, records)
 	for i, pull := range pulls {
 		// Progress is a courtesy; the report is what counts.
@@ -165,9 +165,13 @@ func backtest(ctx context.Context, o *options, deps Deps, stderr io.Writer) (Rep
 		if ctx.Err() != nil {
 			return Report{}, ctx.Err()
 		}
-		if err != nil {
+		if errors.Is(err, ErrUnavailable) {
 			report.Unevaluated = append(report.Unevaluated, Unevaluated{PR: pull.Number, Why: err.Error()})
 			continue
+		}
+		if err != nil {
+			// A verdict on part of the sample would look like one on all of it.
+			return Report{}, fmt.Errorf("pull request #%d: %w", pull.Number, err)
 		}
 		skips := core.BacktestSkips(records, pr.Base, pr.Head)
 		report.add(core.SimulatePull(pr, skips, o.decide))
@@ -179,22 +183,23 @@ func backtest(ctx context.Context, o *options, deps Deps, stderr io.Writer) (Rep
 type replayer struct {
 	source    Source
 	config    core.Config
-	records   map[string]*core.Record
 	workflows map[string]map[string]workflowJob // blob hash -> jobs
 }
 
-// gate returns the configured job that would decide whether shown runs.
+// gate returns the configured job that would decide whether shown runs. The
+// longest name wins, so that "test" does not claim "test (lint)".
 func (r *replayer) gate(shown string) string {
+	gate, longest := "", 0
 	for _, id := range r.config.JobNames() {
 		name := r.config.Jobs[id].Check
 		if name == "" {
 			name = id
 		}
-		if named(shown, name) {
-			return id
+		if named(shown, name) && len(name) > longest {
+			gate, longest = id, len(name)
 		}
 	}
-	return ""
+	return gate
 }
 
 func (r *replayer) workflow(ctx context.Context, tree core.Tree, path string) (map[string]workflowJob, error) {
@@ -211,7 +216,7 @@ func (r *replayer) workflow(ctx context.Context, tree core.Tree, path string) (m
 	}
 	jobs, err := parseWorkflow(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnavailable, path, err)
 	}
 	r.workflows[entry.Hash] = jobs
 	return jobs, nil
@@ -233,32 +238,54 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 	if err != nil {
 		return pr, fmt.Errorf("workflow runs: %w", err)
 	}
+	slices.SortStableFunc(runs, func(a, b CIRun) int { return a.Start.Compare(b.Start) })
+	seen := map[string]bool{}
 	for _, run := range runs {
-		if run.Event != "pull_request" {
+		// Reopening or labelling runs a workflow again; the first run that did
+		// anything is what the pull request waited for.
+		if run.Event != "pull_request" || seen[run.Workflow] {
 			continue
 		}
-		definition, err := r.workflow(ctx, pr.Head, run.Workflow)
+		converted, err := r.run(ctx, pr.Head, run)
 		if err != nil {
 			return pr, err
 		}
-		jobs, err := r.source.Jobs(ctx, run.ID)
-		if err != nil {
-			return pr, fmt.Errorf("jobs: %w", err)
+		if slices.ContainsFunc(converted.Jobs, func(j core.JobRun) bool { return j.Conclusion != "skipped" }) {
+			seen[run.Workflow] = true
+			pr.Runs = append(pr.Runs, converted)
 		}
-		converted := core.WorkflowRun{Start: run.Start}
-		for _, j := range jobs {
-			key, needs := identify(definition, j.Name)
-			converted.Jobs = append(converted.Jobs, core.JobRun{
-				Key: key, Name: j.Name, Needs: needs, Check: r.gate(j.Name),
-				Conclusion: j.Conclusion, Attempt: j.Attempt, Start: j.Start, End: j.End,
-			})
-		}
-		pr.Runs = append(pr.Runs, converted)
 	}
-	if !slices.ContainsFunc(pr.Runs, func(w core.WorkflowRun) bool { return len(w.Jobs) > 0 }) {
-		return pr, errors.New("no pull_request jobs for its last commit")
+	if len(pr.Runs) == 0 {
+		return pr, fmt.Errorf("%w: no pull_request jobs for its last commit", ErrUnavailable)
 	}
 	return pr, r.baseFailures(ctx, base, pr.FailedBase)
+}
+
+func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.WorkflowRun, error) {
+	converted := core.WorkflowRun{Start: run.Start}
+	if !run.Done {
+		return converted, fmt.Errorf("%w: %s has not finished", ErrUnavailable, run.Workflow)
+	}
+	definition, err := r.workflow(ctx, head, run.Workflow)
+	if err != nil {
+		return converted, err
+	}
+	jobs, err := r.source.Jobs(ctx, run)
+	if err != nil {
+		return converted, fmt.Errorf("jobs: %w", err)
+	}
+	ordered := hasNeeds(definition)
+	for _, j := range jobs {
+		key, needs, found := identify(definition, j.Name)
+		if !found && ordered {
+			return converted, fmt.Errorf("%w: cannot tell which job of %s %q is", ErrUnavailable, run.Workflow, j.Name)
+		}
+		converted.Jobs = append(converted.Jobs, core.JobRun{
+			Key: key, Name: j.Name, Needs: needs, Gate: r.gate(j.Name),
+			Conclusion: j.Conclusion, Attempt: j.Attempt, Start: j.Start, End: j.End,
+		})
+	}
+	return converted, nil
 }
 
 func (r *replayer) baseFailures(ctx context.Context, base string, failed map[string]bool) error {
@@ -267,12 +294,15 @@ func (r *replayer) baseFailures(ctx context.Context, base string, failed map[str
 		return fmt.Errorf("base runs: %w", err)
 	}
 	for _, run := range runs {
-		jobs, err := r.source.Jobs(ctx, run.ID)
+		if !run.Done {
+			continue
+		}
+		jobs, err := r.source.Jobs(ctx, run)
 		if err != nil {
 			return fmt.Errorf("base jobs: %w", err)
 		}
 		for _, j := range jobs {
-			if j.Conclusion == "failure" || j.Conclusion == "timed_out" {
+			if core.Failed(j.Conclusion) {
 				failed[j.Name] = true
 			}
 		}

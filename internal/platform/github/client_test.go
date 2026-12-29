@@ -2,14 +2,18 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aam9063/skipproof/internal/features/backtest"
 )
 
 func client(t *testing.T, handler http.HandlerFunc) (*Client, *[]time.Duration) {
@@ -89,12 +93,19 @@ func TestRateLimitIsWaitedOut(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 		case 3:
 			w.WriteHeader(http.StatusBadGateway)
+		case 4:
+			w.WriteHeader(http.StatusForbidden)
+			reply(t, w, `{"message":"You have exceeded a secondary rate limit"}`)
+		case 5:
+			panic(http.ErrAbortHandler) // the connection drops
 		default:
 			reply(t, w, `{"merge_base_commit":{"sha":"base"}}`)
 		}
 	})
+	// Without reuse, the client does not resend a dropped request on its own.
+	c.HTTP = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 	got, err := c.MergeBase(context.Background(), "a", "b")
-	if err != nil || got != "base" || len(*waits) != 3 || (*waits)[0] != 7*time.Second || (*waits)[1] < 50*time.Second {
+	if err != nil || got != "base" || len(*waits) != 5 || (*waits)[3] != time.Minute || (*waits)[0] != 7*time.Second || (*waits)[1] < 50*time.Second {
 		t.Fatalf("%q %v, waits %v", got, err, *waits)
 	}
 }
@@ -113,5 +124,42 @@ func TestErrorsAreNotCachedOrRetried(t *testing.T) {
 	}
 	if asked != 2 || len(*waits) != 0 {
 		t.Errorf("asked %d, waits %v", asked, *waits)
+	}
+}
+
+func TestOnlyFinishedRunsAreCached(t *testing.T) {
+	asked := map[string]int{}
+	c, _ := client(t, func(w http.ResponseWriter, r *http.Request) {
+		asked[r.URL.Path]++
+		if strings.HasSuffix(r.URL.Path, "/jobs") {
+			reply(t, w, `{"jobs":[{"name":"a"}]}`)
+			return
+		}
+		reply(t, w, `{"workflow_runs":[{"id":1,"path":".github/workflows/ci.yml@main","status":"completed","run_attempt":1},{"id":2,"status":"in_progress"}]}`)
+	})
+	for range 2 {
+		runs, err := c.Runs(context.Background(), "abc")
+		if err != nil || len(runs) != 2 || !runs[0].Done || runs[1].Done || runs[0].Workflow != ".github/workflows/ci.yml" {
+			t.Fatalf("%+v %v", runs, err)
+		}
+		for _, run := range runs {
+			if _, err := c.Jobs(context.Background(), run); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := map[string]int{"/repos/o/r/actions/runs": 2, "/repos/o/r/actions/runs/1/jobs": 1, "/repos/o/r/actions/runs/2/jobs": 2}
+	if !maps.Equal(asked, want) {
+		t.Errorf("asked %v", asked)
+	}
+}
+
+func TestMissingIsToldApartFromRefused(t *testing.T) {
+	for status, missing := range map[int]bool{404: true, 422: true, 401: false, 403: false} {
+		c, _ := client(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		_, err := c.Tree(context.Background(), "abc")
+		if err == nil || errors.Is(err, backtest.ErrUnavailable) != missing {
+			t.Errorf("%d: %v", status, err)
+		}
 	}
 }

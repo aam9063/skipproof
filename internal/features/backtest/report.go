@@ -59,11 +59,8 @@ func newReport(repository string, now time.Time, decide time.Duration, records m
 	}
 	for _, job := range slices.Sorted(maps.Keys(records)) {
 		summary := JobSummary{Job: job, Record: "usable"}
-		switch record := records[job]; {
-		case record == nil:
-			summary.Record = "no record"
-		case len(record.Issues) > 0:
-			summary.Record = "not reusable: " + record.Issues[0].Code + " " + record.Issues[0].Detail
+		if why := core.BacktestBlocker(job, records[job]); why != "" {
+			summary.Record = why
 		}
 		r.Jobs = append(r.Jobs, summary)
 	}

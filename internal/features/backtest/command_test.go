@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -49,7 +50,7 @@ func (history) MergedPulls(context.Context, int) ([]Pull, error) {
 
 func (history) MergeBase(_ context.Context, base, _ string) (string, error) {
 	if base == "gone" {
-		return "", errors.New("commit unavailable")
+		return "", fmt.Errorf("%w: commit gone", ErrUnavailable)
 	}
 	return base, nil
 }
@@ -73,10 +74,14 @@ func (history) Runs(_ context.Context, commit string) ([]CIRun, error) {
 		return nil, nil
 	}
 	id := map[string]int64{"docs": 1, "code": 2}[commit]
-	return []CIRun{{ID: id, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: t0}, {ID: 9, Event: "push", Start: t0}}, nil
+	return []CIRun{
+		{ID: id + 100, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: minutes(60), Done: true}, // reopened
+		{ID: id, Workflow: ".github/workflows/ci.yml", Event: "pull_request", Start: t0, Done: true},
+		{ID: 9, Event: "push", Start: t0, Done: true},
+	}, nil
 }
 
-func (history) Jobs(context.Context, int64) ([]Job, error) {
+func (history) Jobs(context.Context, CIRun) ([]Job, error) {
 	return []Job{
 		{Name: "build", Conclusion: "success", Attempt: 1, Start: t0, End: minutes(2)},
 		{Name: "Unit tests (1)", Conclusion: "success", Attempt: 1, Start: minutes(2), End: minutes(12)},
@@ -103,8 +108,12 @@ func setup(t *testing.T) fake {
 }
 
 func run(f fake, args ...string) (int, string, string) {
+	return runWith(f, history{}, args...)
+}
+
+func runWith(f fake, source Source, args ...string) (int, string, string) {
 	var out, errOut bytes.Buffer
-	deps := Deps{Workspace: f, Now: t0, Open: func(context.Context, string, string, bool) (Source, error) { return history{}, nil }}
+	deps := Deps{Workspace: f, Now: t0, Open: func(context.Context, string, string, bool) (Source, error) { return source, nil }}
 	code := Run(context.Background(), args, deps, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
@@ -134,7 +143,7 @@ func TestBacktest(t *testing.T) {
 	if !slices.Equal(r.Jobs, wantJobs) {
 		t.Errorf("jobs %v", r.Jobs)
 	}
-	for path, text := range map[string]string{"/o.md": "PR #1 Unit tests (2): unexplained", "/o.html": "<li>PR #3: merge base: commit unavailable</li>"} {
+	for path, text := range map[string]string{"/o.md": "PR #1 Unit tests (2): unexplained", "/o.html": "<li>PR #3: merge base: unavailable: commit gone</li>"} {
 		if !strings.Contains(f.files[path], text) {
 			t.Errorf("%s lacks %q:\n%s", path, text, f.files[path])
 		}
@@ -168,5 +177,45 @@ func TestVerdict(t *testing.T) {
 		if got := r.Verdict(); got != want {
 			t.Errorf("%d: %s", after, got)
 		}
+	}
+}
+
+type revoked struct{ history }
+
+func (revoked) Tree(context.Context, string) (core.Tree, error) {
+	return nil, errors.New("Bad credentials")
+}
+
+func TestAFailingAPIGivesNoReport(t *testing.T) {
+	code, out, errOut := runWith(setup(t), revoked{})
+	if code != ExitInternal || out != "" || !strings.Contains(errOut, "Bad credentials") {
+		t.Errorf("exit %d, %q, %q", code, out, errOut)
+	}
+}
+
+func TestJobsAreMatchedToTheWorkflow(t *testing.T) {
+	jobs, err := parseWorkflow([]byte(`
+jobs:
+  build: {name: "Build ${{ matrix.os }}"}
+  unit: {name: Test}
+  lint: {name: Test (lint), needs: [build]}
+  any: {name: "${{ matrix.n }}"}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for shown, want := range map[string]string{
+		"Build linux": "build", "Test (1)": "unit", "Test (lint) (2)": "lint", "Test / e2e": "unit", "any": "any",
+	} {
+		if got, _, found := identify(jobs, shown); got != want || !found {
+			t.Errorf("%q: %q %v", shown, got, found)
+		}
+	}
+	if _, _, found := identify(jobs, "Tests"); found || !hasNeeds(jobs) {
+		t.Error("an unknown name was matched")
+	}
+	r := replayer{config: core.Config{Jobs: map[string]core.Job{"a": {Check: "Test"}, "b": {Check: "Test (lint)"}}}}
+	if r.gate("Test (lint) (2)") != "b" || r.gate("Test (1)") != "a" || r.gate("Tests") != "" {
+		t.Error("gate precedence")
 	}
 }

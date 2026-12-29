@@ -10,6 +10,7 @@ import (
 // workflowJob is what a workflow file says about one job.
 type workflowJob struct {
 	name  string // as GitHub shows it
+	open  bool   // the name goes on with the value of an expression
 	needs []string
 }
 
@@ -29,7 +30,7 @@ func parseWorkflow(data []byte) (map[string]workflowJob, error) {
 		job := workflowJob{name: id}
 		// A name built from expressions is only known up to the first one.
 		if literal, _, dynamic := strings.Cut(j.Name, "${{"); j.Name != "" && (!dynamic || strings.TrimSpace(literal) != "") {
-			job.name = strings.TrimRight(literal, " (-/")
+			job.name, job.open = strings.TrimRight(literal, " (-/"), dynamic
 		}
 		switch j.Needs.Kind {
 		case yaml.ScalarNode:
@@ -50,18 +51,34 @@ func named(shown, name string) bool {
 	return shown == name || strings.HasPrefix(shown, name+" (") || strings.HasPrefix(shown, name+" / ")
 }
 
+func (j workflowJob) claims(shown string) bool {
+	if j.open {
+		return strings.HasPrefix(shown, j.name)
+	}
+	return named(shown, j.name)
+}
+
 // identify finds the workflow job a shown name belongs to.
-func identify(jobs map[string]workflowJob, shown string) (id string, needs []string) {
+func identify(jobs map[string]workflowJob, shown string) (id string, needs []string, found bool) {
 	best := ""
 	for candidate, j := range jobs {
 		// The longest name wins, so that "test" does not claim "test (lint)".
-		if named(shown, j.name) && (best == "" || len(j.name) > len(jobs[best].name) ||
+		if j.claims(shown) && (best == "" || len(j.name) > len(jobs[best].name) ||
 			len(j.name) == len(jobs[best].name) && candidate < best) {
 			best = candidate
 		}
 	}
 	if best == "" {
-		return shown, nil
+		return shown, nil, false
 	}
-	return best, jobs[best].needs
+	return best, jobs[best].needs, true
+}
+
+func hasNeeds(jobs map[string]workflowJob) bool {
+	for _, j := range jobs {
+		if len(j.needs) > 0 {
+			return true
+		}
+	}
+	return false
 }

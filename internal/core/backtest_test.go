@@ -9,12 +9,12 @@ import (
 func at(minutes int) time.Time { return now.Add(time.Duration(minutes) * time.Minute) }
 
 func job(name string, start, end int, needs ...string) JobRun {
-	return JobRun{Key: name, Name: name, Needs: needs, Check: name, Conclusion: "success", Attempt: 1, Start: at(start), End: at(end)}
+	return JobRun{Key: name, Name: name, Needs: needs, Gate: name, Conclusion: "success", Attempt: 1, Start: at(start), End: at(end)}
 }
 
 func TestSimulatePullUsesTheJobGraph(t *testing.T) {
 	lint, unit, e2e := job("lint", 0, 2), job("unit", 0, 10), job("e2e", 11, 30, "unit")
-	lint.Check = "" // never gated
+	lint.Gate = "" // never gated
 	pr := PullRequest{Number: 7, Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{lint, unit, e2e}}}}
 	cases := []struct {
 		name    string
@@ -39,7 +39,7 @@ func TestSimulatePullUsesTheJobGraph(t *testing.T) {
 
 func TestSimulatePullSkippingAShortParallelJobSavesNothing(t *testing.T) {
 	long := job("long", 0, 20)
-	long.Check = ""
+	long.Gate = ""
 	pr := PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{long, job("short", 0, 5)}}}}
 	r := SimulatePull(pr, map[string]bool{"short": true}, 0)
 	if r.Simulated != r.Wait || r.SimMinutes != 20 || !slices.Equal(r.Skipped, []string{"short"}) {
@@ -92,5 +92,32 @@ func TestPercentile(t *testing.T) {
 	values := []time.Duration{4, 1, 3, 2, 5, 6, 7, 8, 9, 10}
 	if Percentile(values, 50) != 5 || Percentile(values, 90) != 9 || Percentile(nil, 50) != 0 || Percentile(values, 100) != 10 {
 		t.Errorf("p50 %d p90 %d", Percentile(values, 50), Percentile(values, 90))
+	}
+}
+
+func TestSimulatePullIgnoresTheIdleTimeBetweenRuns(t *testing.T) {
+	later := job("labels", 600, 601)
+	pr := PullRequest{Runs: []WorkflowRun{
+		{Start: at(0), Jobs: []JobRun{job("unit", 0, 10)}},
+		{Start: at(600), Jobs: []JobRun{later}},
+	}}
+	if r := SimulatePull(pr, nil, 0); r.Wait != 10*time.Minute || r.Simulated != 10*time.Minute {
+		t.Errorf("wait %v -> %v", r.Wait, r.Simulated)
+	}
+}
+
+func TestBacktestBlocker(t *testing.T) {
+	r := goodRecord(t)
+	empty := r
+	empty.Inputs = nil
+	for name, got := range map[string]string{
+		"deploy": BacktestBlocker("deploy", &r), "none": BacktestBlocker("unit", nil), "empty": BacktestBlocker("unit", &empty),
+	} {
+		if got == "" {
+			t.Errorf("%s: not blocked", name)
+		}
+	}
+	if got := BacktestBlocker("unit", &r); got != "" {
+		t.Error(got)
 	}
 }

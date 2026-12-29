@@ -52,9 +52,6 @@ type options struct {
 var errRefused = errors.New("not recorded")
 
 // Run executes `skipproof record`.
-// shownIssues is how many reasons fit on a screen.
-const shownIssues = 10
-
 func Run(ctx context.Context, args []string, deps Deps, stdout, stderr io.Writer) int {
 	// The exit code already reports the failure if stderr is unwritable.
 	report := func(format string, a ...any) { _, _ = fmt.Fprintf(stderr, "skipproof: record: "+format+"\n", a...) }
@@ -216,11 +213,7 @@ func print(w io.Writer, r core.Record, path string, asJSON bool) error {
 	if _, err := fmt.Fprintf(w, "recorded %s at %.12s: %d inputs in %s\n", r.Job, r.Commit, len(r.Inputs), path); err != nil {
 		return err
 	}
-	for n, i := range r.Issues {
-		if n == shownIssues {
-			_, err := fmt.Fprintf(w, "not reusable: and %d more reasons; see them all with --json\n", len(r.Issues)-n)
-			return err
-		}
+	for _, i := range r.Issues {
 		if _, err := fmt.Fprintf(w, "not reusable: %s %s\n", i.Code, i.Detail); err != nil {
 			return err
 		}

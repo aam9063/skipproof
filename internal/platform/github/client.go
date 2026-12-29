@@ -102,22 +102,26 @@ func (c *Client) get(ctx context.Context, endpoint, accept string, cache bool) (
 	return data, nil
 }
 
-// maxAttempts bounds retries after rate limits and server errors.
+// maxAttempts bounds retries after rate limits, server and network errors.
 const maxAttempts = 6
 
 func (c *Client) fetch(ctx context.Context, endpoint, accept string) ([]byte, error) {
 	target := strings.TrimSuffix(c.API, "/") + "/repos/" + c.Repository + "/" + endpoint
 	for attempt := 1; ; attempt++ {
 		status, header, body, err := c.do(ctx, target, accept)
-		if err != nil {
-			return nil, fmt.Errorf("GET %s: %w", endpoint, err)
-		}
-		if status == http.StatusOK {
+		var wait time.Duration
+		retry := false
+		switch {
+		case err != nil:
+			// A token that cannot be sent is not a network error worth retrying.
+			wait, retry = time.Duration(attempt)*2*time.Second, ctx.Err() == nil
+		case status == http.StatusOK:
 			return body, nil
+		default:
+			wait, retry = retryAfter(status, header, message(body), attempt, time.Now())
 		}
-		wait, retry := retryAfter(status, header, attempt, time.Now())
 		if !retry || attempt == maxAttempts {
-			return nil, fmt.Errorf("GET %s: %s: %s", endpoint, http.StatusText(status), message(body))
+			return nil, failure(endpoint, status, body, err)
 		}
 		// Waiting is only worth reporting; a failed write changes nothing.
 		_, _ = fmt.Fprintf(c.Log, "skipproof: GitHub asks to wait %s\n", wait.Round(time.Second))
@@ -125,6 +129,16 @@ func (c *Client) fetch(ctx context.Context, endpoint, accept string) ([]byte, er
 			return nil, err
 		}
 	}
+}
+
+func failure(endpoint string, status int, body []byte, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("GET %s: %w", endpoint, err)
+	case status == http.StatusNotFound || status == http.StatusUnprocessableEntity:
+		return fmt.Errorf("%w: GET %s: %s", backtest.ErrUnavailable, endpoint, message(body))
+	}
+	return fmt.Errorf("GET %s: %s: %s", endpoint, http.StatusText(status), message(body))
 }
 
 func (c *Client) do(ctx context.Context, target, accept string) (status int, header http.Header, body []byte, err error) {
@@ -153,7 +167,7 @@ func (c *Client) do(ctx context.Context, target, accept string) (status int, hea
 
 // retryAfter follows the documented rate limit headers:
 // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
-func retryAfter(status int, h http.Header, attempt int, now time.Time) (time.Duration, bool) {
+func retryAfter(status int, h http.Header, detail string, attempt int, now time.Time) (time.Duration, bool) {
 	limited := status == http.StatusForbidden || status == http.StatusTooManyRequests
 	if seconds, err := strconv.Atoi(h.Get("Retry-After")); limited && err == nil {
 		return time.Duration(seconds) * time.Second, true
@@ -163,7 +177,8 @@ func retryAfter(status int, h http.Header, attempt int, now time.Time) (time.Dur
 			return max(time.Unix(reset, 0).Sub(now), 0) + time.Second, true
 		}
 	}
-	if status == http.StatusTooManyRequests {
+	// A secondary limit may come with neither header.
+	if status == http.StatusTooManyRequests || limited && strings.Contains(detail, "rate limit") {
 		return time.Minute, true
 	}
 	if status >= http.StatusInternalServerError {
@@ -238,7 +253,7 @@ func (c *Client) MergeBase(ctx context.Context, base, head string) (string, erro
 		return "", err
 	}
 	if comparison.MergeBase.SHA == "" {
-		return "", errors.New("no merge base")
+		return "", fmt.Errorf("%w: no merge base", backtest.ErrUnavailable)
 	}
 	return comparison.MergeBase.SHA, nil
 }
@@ -256,7 +271,7 @@ func (c *Client) Tree(ctx context.Context, commit string) (core.Tree, error) {
 		return nil, err
 	}
 	if listing.Truncated {
-		return nil, errors.New("the tree is too large for the API to list")
+		return nil, fmt.Errorf("%w: the tree is too large for the API to list", backtest.ErrUnavailable)
 	}
 	tree := core.Tree{}
 	for _, e := range listing.Tree {
@@ -272,7 +287,8 @@ func (c *Client) Tree(ctx context.Context, commit string) (core.Tree, error) {
 	return tree, nil
 }
 
-// Runs lists the workflow runs of a commit.
+// Runs lists the workflow runs of a commit. A re-run changes the answer, so it
+// is never cached.
 func (c *Client) Runs(ctx context.Context, commit string) ([]backtest.CIRun, error) {
 	var runs []backtest.CIRun
 	for page := 1; ; page++ {
@@ -282,15 +298,17 @@ func (c *Client) Runs(ctx context.Context, commit string) ([]backtest.CIRun, err
 				Path    string    `json:"path"`
 				Event   string    `json:"event"`
 				Created time.Time `json:"created_at"`
+				Status  string    `json:"status"`
+				Attempt int       `json:"run_attempt"`
 			} `json:"workflow_runs"`
 		}
 		endpoint := fmt.Sprintf("actions/runs?head_sha=%s&per_page=%d&page=%d", url.QueryEscape(commit), pageSize, page)
-		if err := c.decode(ctx, endpoint, true, &batch); err != nil {
+		if err := c.decode(ctx, endpoint, false, &batch); err != nil {
 			return nil, err
 		}
 		for _, r := range batch.Runs {
 			path, _, _ := strings.Cut(r.Path, "@")
-			runs = append(runs, backtest.CIRun{ID: r.ID, Workflow: path, Event: r.Event, Start: r.Created})
+			runs = append(runs, backtest.CIRun{ID: r.ID, Workflow: path, Event: r.Event, Start: r.Created, Attempt: r.Attempt, Done: r.Status == "completed"})
 		}
 		if len(batch.Runs) < pageSize {
 			return runs, nil
@@ -298,8 +316,9 @@ func (c *Client) Runs(ctx context.Context, commit string) ([]backtest.CIRun, err
 	}
 }
 
-// Jobs lists every attempt of the jobs of a run.
-func (c *Client) Jobs(ctx context.Context, run int64) ([]backtest.Job, error) {
+// Jobs lists every attempt of the jobs of a run. The answer is final once the
+// run is, and a re-run asks under a new attempt number.
+func (c *Client) Jobs(ctx context.Context, run backtest.CIRun) ([]backtest.Job, error) {
 	var jobs []backtest.Job
 	for page := 1; ; page++ {
 		var batch struct {
@@ -311,8 +330,9 @@ func (c *Client) Jobs(ctx context.Context, run int64) ([]backtest.Job, error) {
 				Completed  time.Time `json:"completed_at"`
 			} `json:"jobs"`
 		}
-		endpoint := fmt.Sprintf("actions/runs/%d/jobs?filter=all&per_page=%d&page=%d", run, pageSize, page)
-		if err := c.decode(ctx, endpoint, true, &batch); err != nil {
+		// The attempt is only there to key the cache; the API ignores it.
+		endpoint := fmt.Sprintf("actions/runs/%d/jobs?filter=all&per_page=%d&page=%d&attempt=%d", run.ID, pageSize, page, run.Attempt)
+		if err := c.decode(ctx, endpoint, run.Done, &batch); err != nil {
 			return nil, err
 		}
 		for _, j := range batch.Jobs {
