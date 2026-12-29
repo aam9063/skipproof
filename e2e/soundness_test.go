@@ -181,7 +181,9 @@ func TestSoundnessOutputsAndExplain(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil || code != 0 {
 		t.Fatalf("explain: %d %v %s", code, err, out)
 	}
-	if report.Decision != "run" || !slices.Equal(report.Changed, []explain.Input{{Path: "src/a.txt", Kind: core.KindContent}}) {
+	// Some versions of cat also stat the file, which is a second input.
+	others := slices.ContainsFunc(report.Changed, func(i explain.Input) bool { return i.Path != "src/a.txt" })
+	if report.Decision != "run" || others || !slices.Contains(report.Changed, explain.Input{Path: "src/a.txt", Kind: core.KindContent}) {
 		t.Errorf("report = %+v", report)
 	}
 }
