@@ -15,6 +15,7 @@ const (
 
 // JobRun is one attempt of one job of a past workflow run.
 type JobRun struct {
+	Workflow   string   // path of the workflow file
 	Key        string   // job identifier in the workflow file
 	Name       string   // name GitHub shows, unique per matrix instance
 	Needs      []string // keys this job waits for
@@ -30,11 +31,14 @@ type WorkflowRun struct {
 	Jobs  []JobRun
 }
 
+// ID tells apart jobs of the same name in different workflows.
+func (j JobRun) ID() string { return j.Workflow + "\x00" + j.Name }
+
 // PullRequest is a merged pull request with the results of its last commit.
 type PullRequest struct {
 	Number     int
 	Base, Head Tree            // Base is the merge base
-	FailedBase map[string]bool // job names that failed on the merge base
+	FailedBase map[string]bool // identities of the jobs that failed on the merge base
 	Runs       []WorkflowRun
 	// Reruns are jobs of further runs of the head commit. They are not waited
 	// for, but what they found still counts.
@@ -103,8 +107,8 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 	for _, run := range pr.Runs {
 		first, attempts := firstAttempts(run.Jobs)
 		for _, j := range pr.Reruns {
-			if _, ok := attempts[j.Name]; ok {
-				attempts[j.Name] = append(attempts[j.Name], j)
+			if _, ok := attempts[j.ID()]; ok {
+				attempts[j.ID()] = append(attempts[j.ID()], j)
 			}
 		}
 		finish, simulated := schedule(run.Start, first, skips, decide)
@@ -114,6 +118,12 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 			// the wait. A later run of the same commit adds no idle time.
 			result.Wait = max(result.Wait, finish[i].Sub(run.Start))
 			result.Simulated = max(result.Simulated, simulated[i].Sub(run.Start))
+			// A job skipped at first may have run, and failed, in a later run.
+			if j.Gate != "" && skips[j.Gate] {
+				if class := classify(attempts[j.ID()], pr.FailedBase[j.ID()]); class != "" {
+					result.MissedChecks = append(result.MissedChecks, Missed{PR: pr.Number, Job: j.Name, Class: class})
+				}
+			}
 			if j.Conclusion == "skipped" {
 				continue
 			}
@@ -128,9 +138,6 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 				continue
 			}
 			result.Skipped = append(result.Skipped, j.Name)
-			if class := classify(attempts[j.Name], pr.FailedBase[j.Name]); class != "" {
-				result.MissedChecks = append(result.MissedChecks, Missed{PR: pr.Number, Job: j.Name, Class: class})
-			}
 		}
 		if gated {
 			result.SimMinutes += wholeMinutes(decide)
@@ -145,7 +152,7 @@ func SimulatePull(pr PullRequest, skips map[string]bool, decide time.Duration) P
 func firstAttempts(jobs []JobRun) ([]JobRun, map[string][]JobRun) {
 	attempts := map[string][]JobRun{}
 	for _, j := range jobs {
-		attempts[j.Name] = append(attempts[j.Name], j)
+		attempts[j.ID()] = append(attempts[j.ID()], j)
 	}
 	var first []JobRun
 	for _, all := range attempts {

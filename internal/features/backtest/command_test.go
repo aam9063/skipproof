@@ -245,3 +245,18 @@ type matrixRun struct{ history }
 func (matrixRun) Jobs(context.Context, CIRun) ([]Job, error) {
 	return []Job{{Name: "Build linux", Conclusion: "success"}}, nil
 }
+
+func TestAFailFastRunIsNotDiscarded(t *testing.T) {
+	jobs := func(conclusions ...string) (out []core.JobRun) {
+		for _, c := range conclusions {
+			out = append(out, core.JobRun{Attempt: 1, Conclusion: c})
+		}
+		return out
+	}
+	if !ranToTheEnd(jobs("failure", "cancelled")) || !ranToTheEnd(jobs("success", "skipped")) {
+		t.Error("a run that did its work was dropped")
+	}
+	if ranToTheEnd(jobs("success", "cancelled")) || ranToTheEnd(jobs("skipped")) {
+		t.Error("a cancelled or empty run was counted")
+	}
+}

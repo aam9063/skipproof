@@ -56,7 +56,7 @@ func TestMissedFailuresAreClassified(t *testing.T) {
 	retry := job("flaky", 2, 3)
 	retry.Attempt = 2
 	pr := PullRequest{
-		Number: 3, FailedBase: map[string]bool{"broken": true},
+		Number: 3, FailedBase: map[string]bool{"\x00broken": true},
 		Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{failing("flaky"), retry, failing("broken"), failing("real"), job("fine", 0, 1)}}},
 	}
 	skips := map[string]bool{"flaky": true, "broken": true, "real": true, "fine": true}
@@ -129,5 +129,23 @@ func TestAFailureInALaterRunIsStillMissed(t *testing.T) {
 	passed := PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{job("unit", 0, 10)}}}, Reruns: []JobRun{bad}}
 	if got := SimulatePull(passed, skips, 0); len(got.MissedChecks) != 1 || got.MissedChecks[0].Class != MissedFlaky || got.Wait != 10*time.Minute {
 		t.Errorf("%+v", got)
+	}
+}
+
+func TestLaterRunsCountOnlyForTheSameWorkflow(t *testing.T) {
+	bad := job("unit", 20, 30)
+	bad.Conclusion = "failure"
+	skips := map[string]bool{"unit": true}
+	first := job("unit", 0, 0)
+	first.Conclusion = "skipped"
+	pr := PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{first}}}, Reruns: []JobRun{bad}}
+	if got := SimulatePull(pr, skips, 0); len(got.MissedChecks) != 1 || got.MissedChecks[0].Class != MissedUnexplained || len(got.Skipped) != 0 {
+		t.Errorf("skipped first: %+v", got)
+	}
+	other := job("unit", 0, 10)
+	other.Workflow = "b.yml"
+	pr = PullRequest{Runs: []WorkflowRun{{Start: at(0), Jobs: []JobRun{bad}}, {Start: at(0), Jobs: []JobRun{other}}}}
+	if got := SimulatePull(pr, skips, 0); len(got.MissedChecks) != 1 || got.MissedChecks[0].Class != MissedUnexplained {
+		t.Errorf("two workflows: %+v", got)
 	}
 }

@@ -17,7 +17,10 @@ import (
 // bar BRIEF.md section 9 sets.
 const worthIt = 20
 
-// JobSummary is one configured job across the replayed pull requests.
+// reportSchema versions the JSON report.
+const reportSchema = 1
+
+// JobSummary says whether a configured job's record can ever skip it.
 type JobSummary struct {
 	Job    string `json:"job"`
 	Record string `json:"record"` // "usable", or why the job can never be skipped
@@ -54,7 +57,7 @@ type Report struct {
 
 func newReport(repository string, now time.Time, decide time.Duration, records map[string]*core.Record) Report {
 	r := Report{
-		SchemaVersion: core.SchemaVersion, Repository: repository, Date: now.UTC().Format(time.DateOnly), DecideCost: decide,
+		SchemaVersion: reportSchema, Repository: repository, Date: now.UTC().Format(time.DateOnly), DecideCost: decide,
 		Jobs: []JobSummary{}, Missed: []core.Missed{}, Unevaluated: []Unevaluated{}, Pulls: []core.PullResult{},
 	}
 	for _, job := range slices.Sorted(maps.Keys(records)) {
@@ -149,7 +152,7 @@ func (r Report) Markdown() string {
 			fmt.Fprintf(&s, "\n## %s\n\n- %s\n", title, strings.Join(lines, "\n- "))
 		}
 	}
-	var jobs, missed, skipped []string
+	var jobs, missed, unevaluated []string
 	for _, j := range r.Jobs {
 		jobs = append(jobs, j.Job+": "+j.Record)
 	}
@@ -157,11 +160,11 @@ func (r Report) Markdown() string {
 		missed = append(missed, fmt.Sprintf("PR #%d %s: %s", m.PR, m.Job, m.Class))
 	}
 	for _, u := range r.Unevaluated {
-		skipped = append(skipped, fmt.Sprintf("PR #%d: %s", u.PR, u.Why))
+		unevaluated = append(unevaluated, fmt.Sprintf("PR #%d: %s", u.PR, u.Why))
 	}
 	section("Jobs", jobs)
 	section("Missed failures", missed)
-	section("Not evaluated", skipped)
+	section("Not evaluated", unevaluated)
 	section("Limits", limits)
 	return s.String()
 }

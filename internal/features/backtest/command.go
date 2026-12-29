@@ -242,7 +242,7 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 		return pr, fmt.Errorf("workflow runs: %w", err)
 	}
 	slices.SortStableFunc(runs, func(a, b CIRun) int { return a.Start.Compare(b.Start) })
-	seen := map[string]bool{}
+	seen, ran := map[string]bool{}, map[string]bool{}
 	for _, run := range runs {
 		if run.Event != "pull_request" {
 			continue
@@ -253,6 +253,7 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 		}
 		// Reopening, labelling or cancel-in-progress leave several runs of a
 		// workflow. The first one that ran to the end is what was waited for.
+		ran[run.Workflow] = true
 		if !seen[run.Workflow] && ranToTheEnd(converted.Jobs) {
 			seen[run.Workflow] = true
 			pr.Runs = append(pr.Runs, converted)
@@ -260,24 +261,30 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 			pr.Reruns = append(pr.Reruns, converted.Jobs...)
 		}
 	}
-	if len(pr.Runs) == 0 {
-		return pr, fmt.Errorf("%w: no finished pull_request jobs for its last commit", ErrUnavailable)
+	// Leaving a workflow out would hide what it found.
+	if len(pr.Runs) == 0 || len(seen) != len(ran) {
+		return pr, fmt.Errorf("%w: a workflow has no finished pull_request run for its last commit", ErrUnavailable)
 	}
-	return pr, r.baseFailures(ctx, base, pr.FailedBase)
+	return pr, r.baseFailures(ctx, base, seen, pr.FailedBase)
 }
 
+// ranToTheEnd reports whether a run's first attempt did its work. Jobs that a
+// failure cancelled (fail-fast) are part of that; a run that was only cancelled
+// is not.
 func ranToTheEnd(jobs []core.JobRun) bool {
-	ran := false
+	ran, cancelled := false, false
 	for _, j := range jobs {
-		switch j.Conclusion {
-		case "cancelled":
-			return false
-		case "skipped":
+		switch {
+		case j.Attempt > 1 || j.Conclusion == "skipped":
+		case core.Failed(j.Conclusion):
+			return true
+		case j.Conclusion == "cancelled":
+			cancelled = true
 		default:
 			ran = true
 		}
 	}
-	return ran
+	return ran && !cancelled
 }
 
 func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.WorkflowRun, error) {
@@ -305,29 +312,37 @@ func (r *replayer) run(ctx context.Context, head core.Tree, run CIRun) (core.Wor
 			gate = r.gate(job.name)
 		}
 		converted.Jobs = append(converted.Jobs, core.JobRun{
-			Key: key, Name: j.Name, Needs: needs, Gate: gate,
+			Workflow: run.Workflow, Key: key, Name: j.Name, Needs: needs, Gate: gate,
 			Conclusion: j.Conclusion, Attempt: j.Attempt, Start: j.Start, End: j.End,
 		})
 	}
 	return converted, nil
 }
 
-func (r *replayer) baseFailures(ctx context.Context, base string, failed map[string]bool) error {
+// baseFailures marks the jobs whose last attempt on the merge base failed, in
+// the workflows that the pull request ran.
+func (r *replayer) baseFailures(ctx context.Context, base string, workflows, failed map[string]bool) error {
 	runs, err := r.source.Runs(ctx, base)
 	if err != nil {
 		return fmt.Errorf("base runs: %w", err)
 	}
 	for _, run := range runs {
-		if !run.Done {
+		if !run.Done || !workflows[run.Workflow] {
 			continue
 		}
 		jobs, err := r.source.Jobs(ctx, run)
 		if err != nil {
 			return fmt.Errorf("base jobs: %w", err)
 		}
+		last := map[string]Job{}
 		for _, j := range jobs {
+			if j.Attempt >= last[j.Name].Attempt {
+				last[j.Name] = j
+			}
+		}
+		for name, j := range last {
 			if core.Failed(j.Conclusion) {
-				failed[j.Name] = true
+				failed[core.JobRun{Workflow: run.Workflow, Name: name}.ID()] = true
 			}
 		}
 	}

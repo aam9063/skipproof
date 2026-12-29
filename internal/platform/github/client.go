@@ -111,18 +111,28 @@ func (c *Client) get(ctx context.Context, endpoint, accept string, cache bool) (
 	if !cache {
 		return data, nil
 	}
-	path := c.cachePath(endpoint, accept)
-	if err := os.MkdirAll(c.CacheDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create cache: %w", err)
-	}
-	// Renaming keeps an interrupted write from looking like an answer.
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return nil, fmt.Errorf("write cache: %w", err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
-		return nil, fmt.Errorf("write cache: %w", err)
+	// The answer is good even if it cannot be kept.
+	if err := keep(c.cachePath(endpoint, accept), data); err != nil {
+		_, _ = fmt.Fprintf(c.Log, "skipproof: not cached: %v\n", err) // only a notice
 	}
 	return data, nil
+}
+
+// keep writes a cache entry. Renaming keeps an interrupted write from looking
+// like an answer, and the unique name lets two runs share a cache.
+func keep(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), "*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return errors.Join(err, os.Remove(file.Name()))
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // maxAttempts bounds retries after rate limits, server and network errors.
