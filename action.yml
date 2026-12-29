@@ -23,6 +23,15 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Check the command
+      if: ${{ !contains(fromJSON('["setup","decide","record","save"]'), inputs.command) }}
+      shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+      run: |
+        echo "::error::unknown skipproof command: $COMMAND"
+        exit 1
+
     - name: Build skipproof
       shell: bash
       # The path written is fixed, and the later steps of the job need it.
@@ -53,7 +62,10 @@ runs:
         set -uo pipefail
         bin="$RUNNER_TEMP/skipproof-bin"
         records="$RUNNER_TEMP/skipproof-records"
-        "$bin/skipproof" fetch --out "$records" || echo "::warning::skipproof could not read the published records"
+        if ! "$bin/skipproof" fetch --out "$records"; then
+          echo "::warning::skipproof could not read the published records"
+          records="$RUNNER_TEMP/skipproof-no-records"
+        fi
         "$bin/skipproof" decide --records "$records" --github-output "$GITHUB_OUTPUT" \
           --summary "$RUNNER_TEMP/skipproof-summary.md" || echo "::warning::skipproof could not decide; every job runs"
         if [ -f "$RUNNER_TEMP/skipproof-summary.md" ]; then
@@ -82,7 +94,7 @@ runs:
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PULL/comments" -F "body=@$body" >/dev/null
           fi
         }
-        comment || echo "::notice::skipproof could not comment; the token of a fork is read only"
+        comment || echo "::notice::skipproof could not comment; is pull-requests write granted? The token of a fork is read only"
 
     - name: Record
       if: inputs.command == 'record'
@@ -95,6 +107,8 @@ runs:
 
     - name: Publish the record of this job
       if: inputs.command == 'record'
+      # Losing a record only means the job runs next time.
+      continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: skipproof-record-${{ inputs.job }}

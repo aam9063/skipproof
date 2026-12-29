@@ -207,10 +207,8 @@ func markdown(r Report) string {
 func code(path string) string {
 	clean := strings.Map(func(c rune) rune {
 		switch {
-		case c == '`' || unicode.IsControl(c):
+		case c == '`' || c == '|' || unicode.IsControl(c):
 			return '?'
-		case c == '|':
-			return '/'
 		}
 		return c
 	}, path)

@@ -10,14 +10,14 @@ import (
 	"github.com/aam9063/skipproof/internal/features/fetch"
 )
 
-// Publisher reads what the runs of a repository published. Nothing is cached:
+// Published reads what the runs of a repository published. Nothing is cached:
 // the newest run is what matters.
-type Publisher struct{ *Client }
+type Published struct{ *Client }
 
-var _ fetch.Source = Publisher{}
+var _ fetch.Source = Published{}
 
 // Runs lists the latest finished runs of a workflow file on a branch.
-func (p Publisher) Runs(ctx context.Context, workflow, branch string) ([]fetch.Run, error) {
+func (p Published) Runs(ctx context.Context, workflow, branch string) ([]fetch.Run, error) {
 	var page struct {
 		Runs []struct {
 			ID         int64  `json:"id"`
@@ -28,6 +28,8 @@ func (p Publisher) Runs(ctx context.Context, workflow, branch string) ([]fetch.R
 			} `json:"head_repository"`
 		} `json:"workflow_runs"`
 	}
+	// exclude_pull_requests only trims the response. Which runs to trust is
+	// decided by the caller.
 	endpoint := fmt.Sprintf("actions/workflows/%s/runs?branch=%s&status=completed&exclude_pull_requests=true&per_page=%d",
 		url.PathEscape(workflow), url.QueryEscape(branch), pageSize)
 	if err := p.decode(ctx, endpoint, false, &page); err != nil {
@@ -41,7 +43,7 @@ func (p Publisher) Runs(ctx context.Context, workflow, branch string) ([]fetch.R
 }
 
 // Archive downloads the named artifact of a run, or nothing if it has none.
-func (p Publisher) Archive(ctx context.Context, run int64, name string) ([]byte, error) {
+func (p Published) Archive(ctx context.Context, run int64, name string) ([]byte, error) {
 	data, err := p.get(ctx, fmt.Sprintf("actions/runs/%d/artifacts?name=%s", run, url.QueryEscape(name)), jsonType, false)
 	if err != nil {
 		return nil, err

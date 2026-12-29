@@ -13,7 +13,7 @@ Size: large. Branch: `feat/m4-action`.
 
 ## Tasks
 
-- [x] T1 (S4): `records fetch`, which reads the records of a default branch run.
+- [x] T1 (S4): `fetch`, which reads the records of a default branch run.
 - [x] T2 (S3): `decide --summary`.
 - [x] T3 (S1, S5): `action.yml`.
 - [ ] T4 (S6): own CI and verification on a real pull request.
@@ -25,3 +25,4 @@ Size: large. Branch: `feat/m4-action`.
 - **L3** 2026-12-29. The Actions cache is not used as the store, unlike `BRIEF.md` section 6: a pull request reads its own cache scope first, so one commit could save a forged record that the next one trusts. Records travel as artifacts, and their run is checked by API for event, branch and repository.
 - **L4** 2026-12-29. No release exists, so the action builds skipproof from the source of the pinned commit instead of downloading a binary.
 - **L5** 2026-12-29. `fetch`, `decide --summary` and `action.yml` written; actionlint and zizmor pass. In this repository only `check` is gated.
+- **L6** 2026-12-29. RDD lineage review-9e4c3db005bfe7be approved and acknowledged. Fixed afterwards: a failed fetch wrote some records, an unknown command passed, a failed upload failed the job.

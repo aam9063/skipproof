@@ -156,13 +156,14 @@ func fetch(ctx context.Context, o options, deps Deps) (string, error) {
 }
 
 // unpack writes the records of configured jobs and nothing else, so that no
-// name in the archive chooses where a file goes.
+// name in the archive chooses where a file goes. It writes only after every
+// record in the archive was read.
 func unpack(archive []byte, config core.Config, out string, w Workspace) (int, error) {
 	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	records := map[string][]byte{}
 	for _, job := range config.JobNames() {
 		path := core.RecordPath(out, job)
 		file, err := reader.Open(filepath.Base(path))
@@ -170,22 +171,22 @@ func unpack(archive []byte, config core.Config, out string, w Workspace) (int, e
 			continue
 		}
 		if err != nil {
-			return n, err
+			return 0, err
 		}
 		data, err := io.ReadAll(io.LimitReader(file, maxRecord+1))
 		if err = errors.Join(err, file.Close()); err != nil {
-			return n, err
+			return 0, err
 		}
 		if len(data) > maxRecord {
-			return n, fmt.Errorf("the record of %s is too large", job)
+			return 0, fmt.Errorf("the record of %s is too large", job)
 		}
 		if _, err := core.ParseRecord(data, job); err != nil {
-			return n, err
+			return 0, err
 		}
 		if err := w.Write(path, data); err != nil {
-			return n, err
+			return 0, err
 		}
 		n++
 	}
-	return n, nil
+	return 0, nil
 }

@@ -44,7 +44,7 @@ Action input.
 ## Decide
 
 - What it is: says whether each configured job can be skipped, and why
-- How to reach it: `skipproof decide [--head <sha>] [--base <sha>] [--records <dir>] [--json] [--github-output <file>]`; `--github-output <file>` and `--summary <file>` for the Action
+- How to reach it: `skipproof decide [--head <sha>] [--base <sha>] [--records <dir>] [--json] [--github-output <file>] [--summary <file>]`
 - Exit codes: 0 decided, 2 usage error, 3 internal error (callers must treat it as run)
 - Output: `jobs[].decision|would_skip|reason|path`; `--github-output` appends `skip=["job"]`, empty in shadow mode
 - Configuration: `.skipproof.json` in the evaluated commit: `schema_version`, `default_branch`, `mode`, `record_ttl_days`, `sample_percent`, `jobs.<id>.traced_steps|env|dependencies`
@@ -92,4 +92,5 @@ Action input.
   - trace every step of a gated job that does work, or its record misses inputs; set `traced_steps` when there are several
   - do not gate matrix jobs: one instance's record says nothing about the others
   - the `skipproof` job needs the same values of the declared `env` variables as the job it decides on
+  - a build or strace installation failure in `setup` fails the job: retry it
   - the action builds from source with the runner's Go, as no release exists

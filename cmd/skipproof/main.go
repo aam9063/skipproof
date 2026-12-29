@@ -69,7 +69,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		open := func(ctx context.Context, repository string) (fetch.Source, error) {
 			api := os.Getenv("GITHUB_API_URL")
 			client, err := github.New(api, repository, system.GitHubToken(ctx, api), "", false, stderr)
-			return github.Publisher{Client: client}, err
+			return github.Published{Client: client}, err
 		}
 		deps := fetch.Deps{Workspace: system, Env: os.LookupEnv, Open: open}
 		return fetch.Command(ctx, args, deps, stdout, stderr)

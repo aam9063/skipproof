@@ -209,7 +209,7 @@ func TestPublishedRecords(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	p := Publisher{c}
+	p := Published{c}
 	runs, err := p.Runs(context.Background(), "ci.yml", "main")
 	if err != nil || len(runs) != 1 || runs[0] != (fetch.Run{ID: 4, Event: "push", Branch: "main", Repository: "o/r"}) {
 		t.Fatalf("%v %v", runs, err)

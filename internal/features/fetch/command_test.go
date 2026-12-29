@@ -134,3 +134,15 @@ func TestFetchWithoutRecords(t *testing.T) {
 		}
 	}
 }
+
+// A failed fetch must not leave records that a later decide would use.
+func TestABadArchiveWritesNothing(t *testing.T) {
+	s := &source{
+		runs:     []Run{{ID: 1, Event: "push", Branch: "main", Repository: "o/r"}},
+		archives: map[int64][]byte{1: archive(t, map[string]string{"e2e.json": record(t, "e2e"), "unit.json": "not a record"})},
+	}
+	f := config()
+	if code, out := command(f, s, "--out", "/r"); code != ExitInternal || len(f) != 1 {
+		t.Errorf("exit %d, %d files, %s", code, len(f), out)
+	}
+}

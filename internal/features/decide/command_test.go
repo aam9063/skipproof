@@ -12,7 +12,7 @@ func TestMarkdownCannotBeBrokenByAFileName(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"| unit | run (would skip) | inputs-unchanged |\n",
-		"| e2e | run | input-changed `a/b?@someone?.md` |\n",
+		"| e2e | run | input-changed `a?b?@someone?.md` |\n",
 		"shadow mode",
 	} {
 		if !strings.Contains(got, want) {
