@@ -17,8 +17,8 @@ Size: large. Branch: `feat/m1-reliable-tracing` from `dev`.
 
 - [x] T1 (S2, S3, S4, S5): observation types, event reduction and tree comparison in `internal/core`.
 - [x] T2 (S3, S4): `strace` output parser in `internal/platform/strace`.
-- [ ] T3 (S1, S7): runner, `trace` command and git trees.
-- [ ] T4 (S6, S8): fixtures, `make fixtures`, end-to-end tests, overhead.
+- [x] T3 (S1, S7): runner, `trace` command and git trees.
+- [x] T4 (S6, S8): fixtures, `make fixtures`, end-to-end tests, overhead.
 
 ## Log
 
@@ -27,3 +27,8 @@ Size: large. Branch: `feat/m1-reliable-tracing` from `dev`.
 - **L3** 2026-12-29. Probe: Node 22 calls `io_uring_setup` on its own. Decision: inject `ENOSYS` so programs fall back to traced system calls, instead of marking every Node job non-reusable.
 - **L4** 2026-12-29. The M1 exit criterion says the decision flips to `run`. The `Decision` type needs a record, which is M2, so M1 proves it with the comparison in S5.
 - **L5** 2026-12-29. Known limits, to close before `enforce`: a command that leaves background processes running keeps `strace` waiting; a shebang interpreter is opened by the kernel and is not observed; setuid programs lose privileges under tracing.
+- **L6** 2026-12-29. T1 and T2: RED seen (undefined symbols for core, failing cases for later fixes). The `trace` command's tests were written together with its code, without a RED run.
+- **L7** 2026-12-29. Real fixtures found three defects, each fixed after a failing test: signal calls and the `???` line marked Go jobs non-reusable; a lookup of an empty path was recorded as an absent repository root.
+- **L8** 2026-12-29. Code reading found a possible wrong skip: a renamed tracked directory removed later in the run lost its reads. It now counts as `renamed-directory` unless the destination is proven to be a file.
+- **L9** 2026-12-29. T4: `make e2e` passes. For the three fixtures every recorded input, changed, is reported by the comparison and an unrelated edit is not. Inputs inside `.git` and the root's existence cannot be changed and are skipped by the test.
+- **L10** 2026-12-29. S8: overhead +35 % (Node), +131 % (Python), +37 % (Go), above the 30 % budget. Cause and method in `docs/performance.md`.

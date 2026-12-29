@@ -12,8 +12,8 @@ import (
 type FileSystem interface {
 	// Readlink returns the target of path when path is a symbolic link.
 	Readlink(path string) (string, bool)
-	// IsDir reports whether path is a directory.
-	IsDir(path string) bool
+	// IsFile reports whether path exists and is not a directory.
+	IsFile(path string) bool
 }
 
 // Trace is the reduced result of a traced command.
@@ -98,8 +98,9 @@ func (r *reducer) rename(e Event) {
 	from, to := r.resolve(e.Path, false), r.resolve(e.To, false)
 	if !r.isOwned(from) {
 		r.observe(from, KindContent)
-		// The destination holds the directory once the run is over.
-		if r.fs.IsDir(to) {
+		// SAFETY: reads below a renamed directory would be lost, so anything not
+		// proven to be a file once the run is over counts as one.
+		if !r.fs.IsFile(to) {
 			r.issues[Issue{Code: IssueRenamedDir, Detail: e.Path}] = true
 		}
 	}

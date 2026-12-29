@@ -11,6 +11,11 @@ import (
 var processOnly = map[string]bool{
 	"exit": true, "exit_group": true, "wait4": true, "waitid": true,
 	"clone": true, "clone3": true, "fork": true, "vfork": true,
+	"kill": true, "tkill": true, "tgkill": true, "pidfd_open": true, "pidfd_send_signal": true,
+	"rt_sigqueueinfo": true, "rt_tgsigqueueinfo": true,
+	// SAFETY: strace prints ??? for a thread that died while entering a call.
+	// The call never returned, so the program read nothing from it.
+	"???": true,
 }
 
 // dirfd is the sentinel for calls whose path is relative to the working directory.
@@ -77,8 +82,13 @@ func (p *parser) lookup(c call, path string, success core.Op, noFollow bool) {
 	p.emit(core.Event{Op: op, Path: path, NoFollow: noFollow && op != core.OpReadLink && op != core.OpRemove})
 }
 
+// emptyName reports a lookup of "", which fails without naming any file.
+func emptyName(c call) bool {
+	return c.errno == "ENOENT" && (c.arg(0) == `""` || c.arg(1) == `""`)
+}
+
 func (p *parser) call(pid int, c call) {
-	if processOnly[c.name] || c.ret == "?" {
+	if processOnly[c.name] || c.ret == "?" || emptyName(c) {
 		return
 	}
 	switch c.name {

@@ -7,11 +7,11 @@ import (
 
 type fakeFS struct {
 	links map[string]string
-	dirs  map[string]bool
+	files map[string]bool
 }
 
 func (f fakeFS) Readlink(p string) (string, bool) { t, ok := f.links[p]; return t, ok }
-func (f fakeFS) IsDir(p string) bool              { return f.dirs[p] }
+func (f fakeFS) IsFile(p string) bool             { return f.files[p] }
 
 func ev(op Op, path string) Event { return Event{Op: op, Path: path} }
 
@@ -47,11 +47,12 @@ func TestReduceFiles(t *testing.T) {
 		{name: "inside a created directory", events: []Event{ev(OpCreate, "/w/out"), ev(OpMissing, "/w/out/x"), ev(OpRead, "/w/out/y")}},
 		{name: "removed then looked up", events: []Event{ev(OpRemove, "/w/a"), ev(OpMissing, "/w/a")},
 			want: []Observation{{"a", KindExists}}},
-		{name: "renamed file", events: []Event{{Op: OpRename, Path: "/w/a", To: "/w/b"}, ev(OpRead, "/w/b"), ev(OpMissing, "/w/a")},
+		{name: "renamed file", fs: fakeFS{files: map[string]bool{"/w/b": true}}, events: []Event{{Op: OpRename, Path: "/w/a", To: "/w/b"}, ev(OpRead, "/w/b"), ev(OpMissing, "/w/a")},
 			want: []Observation{{"a", KindContent}}},
-		{name: "renamed pre-existing directory", fs: fakeFS{dirs: map[string]bool{"/w/e": true}},
-			events: []Event{{Op: OpRename, Path: "/w/d", To: "/w/e"}},
-			want:   []Observation{{"d", KindContent}}, issues: []string{IssueRenamedDir}},
+		{name: "renamed and the destination is gone", events: []Event{{Op: OpRename, Path: "/w/d", To: "/w/e"}, ev(OpRead, "/w/e/f"), ev(OpRemove, "/w/e/f")},
+			want: []Observation{{"d", KindContent}}, issues: []string{IssueRenamedDir}},
+		{name: "renamed pre-existing directory", events: []Event{{Op: OpRename, Path: "/w/d", To: "/w/e"}},
+			want: []Observation{{"d", KindContent}}, issues: []string{IssueRenamedDir}},
 		{name: "issue events pass through", events: []Event{{Op: OpIssue, Issue: Issue{Code: IssuePtrace}}}, issues: []string{IssuePtrace}},
 	}
 	for _, tc := range cases {
