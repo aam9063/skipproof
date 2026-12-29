@@ -260,3 +260,28 @@ func TestAFailFastRunIsNotDiscarded(t *testing.T) {
 		t.Error("a cancelled or empty run was counted")
 	}
 }
+
+type skippedWorkflow struct{ history }
+
+func (s skippedWorkflow) Runs(ctx context.Context, commit string) ([]CIRun, error) {
+	runs, err := s.history.Runs(ctx, commit)
+	if commit == "base" {
+		return runs, err
+	}
+	return append(runs, CIRun{ID: 7, Workflow: "labels.yml", Event: "pull_request", Start: t0, Done: true}), err
+}
+
+func (s skippedWorkflow) Jobs(ctx context.Context, run CIRun) ([]Job, error) {
+	if run.ID == 7 {
+		return []Job{{Name: "label", Conclusion: "skipped", Attempt: 1}}, nil
+	}
+	return s.history.Jobs(ctx, run)
+}
+
+func TestAWorkflowThatSkippedItselfKeepsThePullRequest(t *testing.T) {
+	code, out, errOut := runWith(setup(t), skippedWorkflow{}, "--json")
+	var r Report
+	if code != ExitOK || json.Unmarshal([]byte(out), &r) != nil || len(r.Pulls) != 2 {
+		t.Errorf("exit %d, %d pull requests, %s", code, len(r.Pulls), errOut)
+	}
+}

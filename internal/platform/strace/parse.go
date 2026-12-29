@@ -77,9 +77,10 @@ func Parse(r io.Reader, cwd string) ([]core.Event, error) {
 func (p *parser) abandoned(pid int, text string) {
 	name, _, _ := strings.Cut(text, "(")
 	switch {
-	case processOnly[name] || unreadable(name) || unnamedRead(text):
-	case namedReadOpen.MatchString(text):
-		// The path is known, so counting the read is the safe side.
+	// Timestamps are not an input, whether or not they changed.
+	case processOnly[name] || unreadable(name) || unnamedRead(text) || name == "utimensat":
+	case namedRead.MatchString(text):
+		// The path is known, so counting the lookup is the safe side.
 		if c, ok := parseCall(text + ") = 0"); ok {
 			p.call(pid, c)
 			return

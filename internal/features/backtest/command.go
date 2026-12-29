@@ -253,7 +253,9 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 		}
 		// Reopening, labelling or cancel-in-progress leave several runs of a
 		// workflow. The first one that ran to the end is what was waited for.
-		ran[run.Workflow] = true
+		if slices.ContainsFunc(converted.Jobs, didSomething) {
+			ran[run.Workflow] = true
+		}
 		if !seen[run.Workflow] && ranToTheEnd(converted.Jobs) {
 			seen[run.Workflow] = true
 			pr.Runs = append(pr.Runs, converted)
@@ -267,6 +269,9 @@ func (r *replayer) load(ctx context.Context, pull Pull) (core.PullRequest, error
 	}
 	return pr, r.baseFailures(ctx, base, seen, pr.FailedBase)
 }
+
+// didSomething is false for a job that its own condition left out.
+func didSomething(j core.JobRun) bool { return j.Conclusion != "skipped" }
 
 // ranToTheEnd reports whether a run's first attempt did its work. Jobs that a
 // failure cancelled (fail-fast) are part of that; a run that was only cancelled
