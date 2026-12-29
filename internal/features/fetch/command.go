@@ -183,10 +183,12 @@ func unpack(archive []byte, config core.Config, out string, w Workspace) (int, e
 		if _, err := core.ParseRecord(data, job); err != nil {
 			return 0, err
 		}
+		records[path] = data
+	}
+	for path, data := range records {
 		if err := w.Write(path, data); err != nil {
 			return 0, err
 		}
-		n++
 	}
-	return 0, nil
+	return len(records), nil
 }
